@@ -7,7 +7,7 @@
 #![allow(non_snake_case)]
 
 use super::d3d11_renderer::D3dRenderer;
-use super::runtime::Runtime;
+use super::runtime::{RenderBackend, Runtime};
 use super::{Element, TextKey};
 use crate::core::Color;
 use rustflash_render::gpu::GpuScene;
@@ -226,6 +226,7 @@ trait AppHost {
     fn height(&self) -> usize;
     fn rgba(&self) -> &[u8];
     fn gpu(&self) -> &GpuScene;
+    fn set_backend(&mut self, backend: RenderBackend);
     fn resize(&mut self, width: usize, height: usize);
     fn click(&mut self, x: f32, y: f32, shift: bool, ctrl: bool) -> bool;
     fn pointer_down(&mut self, x: f32, y: f32) -> bool;
@@ -271,6 +272,9 @@ impl<State: 'static, Message: 'static> AppHost for AppHostImpl<State, Message> {
     }
     fn gpu(&self) -> &GpuScene {
         self.app.gpu()
+    }
+    fn set_backend(&mut self, backend: RenderBackend) {
+        self.app.set_backend(backend);
     }
     fn resize(&mut self, width: usize, height: usize) {
         // 原生窗口以物理像素绘制，倍率固定为 1。
@@ -360,6 +364,7 @@ unsafe fn paint(hwnd: HWND) {
             } else {
                 // Hardware present/resize failed: drop GPU and repaint CPU.
                 st.gpu = None;
+                st.app.set_backend(RenderBackend::Cpu);
                 st.renderer_label = "CPU 回退（GPU 渲染失败）".to_string();
                 update_title(hwnd, st);
             }
@@ -680,7 +685,7 @@ where
         }
 
         let (cw, ch) = client_size(hwnd);
-        let host = AppHostImpl {
+        let mut host = AppHostImpl {
             app: Runtime::new(cw as usize, ch as usize, background, state, update, view),
             title: Box::new(title),
             tick,
@@ -693,6 +698,7 @@ where
                 Err(_) => (None, "CPU 回退（D3D11 不可用）".to_string()),
             }
         };
+        host.app.set_backend(if gpu.is_some() { RenderBackend::Gpu } else { RenderBackend::Cpu });
         let bg = CreateSolidBrush(colorref(background));
         let st = UiState { app: Box::new(host), bg, gpu, renderer_label };
         update_title(hwnd, &st);

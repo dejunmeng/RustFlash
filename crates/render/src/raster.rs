@@ -553,18 +553,33 @@ impl Raster {
     pub fn begin_paint_layer_clip(&mut self, clip: SRect) {
         self.begin_paint_clip(clip);
         self.transparent_bg = true;
-        let (y0, y1) = if self.antialias {
-            ((clip.ymin >> 2).max(0) as usize, ((clip.ymax + 3) >> 2).max(0) as usize)
+        let (x0, x1, y0, y1) = if self.antialias {
+            (
+                ((clip.xmin >> 2).max(0) as usize),
+                (((clip.xmax + 3) >> 2).max(0) as usize),
+                ((clip.ymin >> 2).max(0) as usize),
+                (((clip.ymax + 3) >> 2).max(0) as usize),
+            )
         } else {
-            (clip.ymin.max(0) as usize, clip.ymax.max(0) as usize)
+            (
+                clip.xmin.max(0) as usize,
+                clip.xmax.max(0) as usize,
+                clip.ymin.max(0) as usize,
+                clip.ymax.max(0) as usize,
+            )
         };
+        let x0 = x0.min(self.width);
+        let x1 = x1.min(self.width);
         let y0 = y0.min(self.height);
         let y1 = y1.min(self.height);
-        for v in &mut self.img[y0 * self.width..y1 * self.width] {
-            *v = 0;
-        }
-        for v in &mut self.alpha_img[y0 * self.width..y1 * self.width] {
-            *v = 0;
+        // Clear only the rectangle being repainted. Clearing complete rows
+        // would erase neighboring text when a dirty text layer is reused.
+        for y in y0..y1 {
+            let row = y * self.width;
+            for x in x0..x1 {
+                self.img[row + x] = 0;
+                self.alpha_img[row + x] = 0;
+            }
         }
     }
 

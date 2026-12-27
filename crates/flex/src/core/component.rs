@@ -30,6 +30,14 @@ pub trait Component {
     }
     fn update_display_list(&mut self, _id: NodeId, _ctx: &mut LayoutCtx, _w: Px, _h: Px) {}
     fn on_event(&mut self, _id: NodeId, _ctx: &mut BuildCtx, _ev: &Event) {}
+    /// 将新声明中的属性应用到现有组件，并保留组件内部的运行时状态。
+    ///
+    /// 返回 `true` 表示已经原地更新；返回 `false` 表示调用方应替换组件。
+    /// 大多数有状态的自定义组件可以覆盖此方法，从而在 keyed reconciliation
+    /// 中继续保留组件实例。默认实现保守地选择替换，避免 silently 丢失属性。
+    fn update_from(&mut self, _other: &dyn Component) -> bool {
+        false
+    }
     /// 可选动作名：Click 事件处理完成后由 UiRoot 调用 `run_action`（如 MXML click=）。
     fn action(&self) -> Option<&str> {
         None
@@ -115,6 +123,27 @@ impl UiRoot {
             }
         }
         id
+    }
+
+    /// 取出组件但保留节点，供 reconciliation 原地更新属性。
+    pub fn take_component(&mut self, id: NodeId) -> Option<Box<dyn Component>> {
+        self.components.remove(&id)
+    }
+
+    /// putComponent 不触发 createChildren，用于保留旧组件的内部子节点。
+    pub fn put_component(&mut self, id: NodeId, comp: Box<dyn Component>) {
+        self.tree.node_mut(id).class_name = comp.class_name();
+        self.components.insert(id, comp);
+    }
+
+    /// 删除子树及其中所有组件，并返回被删除的 NodeId。
+    pub fn remove_subtree(&mut self, id: NodeId) -> Vec<NodeId> {
+        let ids = self.tree.subtree_ids(id);
+        for current in &ids {
+            self.components.remove(current);
+        }
+        self.tree.remove_subtree(id);
+        ids
     }
 
     pub fn add_action(&mut self, name: impl Into<String>, f: impl FnMut(&mut UiRoot) + 'static) {

@@ -29,10 +29,157 @@ impl CpuTarget {
     }
 }
 
-pub fn paint_cpu(tree: &Tree, root: NodeId, target: &CpuTarget) -> Raster {
+/// Stateful CPU painter. Unlike the stateless `paint_cpu_rgba` helper, this
+/// retains the main raster and RGBA buffer so a dirty rectangle can be painted
+/// without clearing or replacing pixels outside that rectangle.
+pub struct CpuPainter {
+    raster: Raster,
+    rgba: Vec<u8>,
+    width: usize,
+    height: usize,
+    scale: usize,
+    background: u32,
+    initialized: bool,
+}
+
+impl CpuPainter {
+    pub fn new(width: usize, height: usize, scale: usize, background: u32) -> Self {
+        let scale = scale.max(1);
+        Self {
+            raster: Raster::new(width * scale, height * scale, true),
+            rgba: Vec::new(),
+            width,
+            height,
+            scale,
+            background,
+            initialized: false,
+        }
+    }
+
+    pub fn rgba(&self) -> &[u8] {
+        &self.rgba
+    }
+
+    pub fn is_initialized(&self) -> bool {
+        self.initialized
+    }
+
+    pub fn resize(&mut self, width: usize, height: usize, scale: usize, background: u32) {
+        let scale = scale.max(1);
+        if self.width == width && self.height == height && self.scale == scale && self.background == background {
+            return;
+        }
+        *self = Self::new(width, height, scale, background);
+    }
+
+    fn target(&self) -> CpuTarget {
+        CpuTarget::new(self.width, self.height)
+            .with_scale(self.scale)
+            .with_background(self.background)
+    }
+
+    pub fn paint_full(&mut self, tree: &Tree, root: NodeId) {
+        let target = self.target();
+        let scale = target.scale.max(1);
+        let w = target.width * scale;
+        let h = target.height * scale;
+        let aa: i32 = if target.antialias { 4 } else { 1 };
+        let full = rustflash_render::geom::SRect::new(0, 0, w as i32, h as i32);
+        let edge = rustflash_render::geom::SRect::new(0, 0, (w * aa as usize) as i32, (h * aa as usize) as i32);
+        if self.raster.width != w || self.raster.height != h || self.raster.antialias != target.antialias {
+            self.raster = Raster::new(w, h, target.antialias);
+        }
+        render_into(&mut self.raster, tree, root, &target, edge, full, None);
+        self.raster.export_rgba(&mut self.rgba);
+        self.initialized = true;
+    }
+
+    /// Paint only the supplied logical rectangle and export that same device
+    /// rectangle. The first paint, resize, or a backend switch falls back to a
+    /// full paint because there is no valid previous framebuffer yet.
+    pub fn paint_region(&mut self, tree: &Tree, root: NodeId, region: crate::core::Rect) {
+        let target = self.target();
+        let scale = target.scale.max(1);
+        let expected = target.width * scale * target.height * scale * 4;
+        if !self.initialized || self.rgba.len() != expected {
+            self.paint_full(tree, root);
+            return;
+        }
+        let Some(device) = device_region(&target, region, 2) else { return };
+        let aa: i32 = if target.antialias { 4 } else { 1 };
+        let edge = rustflash_render::geom::SRect::new(
+            device.xmin * aa,
+            device.ymin * aa,
+            device.xmax * aa,
+            device.ymax * aa,
+        );
+        render_into(&mut self.raster, tree, root, &target, edge, device, Some(device));
+        self.raster.export_rgba_rect(&mut self.rgba, device);
+    }
+}
+
+impl CpuTarget {
+    fn with_background(mut self, background: u32) -> Self {
+        self.background = background;
+        self
+    }
+}
+
+fn clear_device_rect(raster: &mut Raster, rect: rustflash_render::geom::SRect) {
+    let x0 = rect.xmin.clamp(0, raster.width as i32) as usize;
+    let x1 = rect.xmax.clamp(0, raster.width as i32) as usize;
+    let y0 = rect.ymin.clamp(0, raster.height as i32) as usize;
+    let y1 = rect.ymax.clamp(0, raster.height as i32) as usize;
+    for y in y0..y1 {
+        let row = y * raster.width;
+        for x in x0..x1 {
+            raster.img[row + x] = 0;
+            raster.alpha_img[row + x] = 0;
+        }
+    }
+}
+
+fn device_region(target: &CpuTarget, region: crate::core::Rect, padding: i32) -> Option<rustflash_render::geom::SRect> {
+    use rustflash_render::geom::SRect;
+    let scale = target.scale.max(1) as i32;
+    let w = (target.width * target.scale.max(1)) as i32;
+    let h = (target.height * target.scale.max(1)) as i32;
+    let x0 = ((region.x * scale as f32).floor() as i32 - padding).clamp(0, w);
+    let y0 = ((region.y * scale as f32).floor() as i32 - padding).clamp(0, h);
+    let x1 = (((region.x + region.w) * scale as f32).ceil() as i32 + padding).clamp(0, w);
+    let y1 = (((region.y + region.h) * scale as f32).ceil() as i32 + padding).clamp(0, h);
+    if x1 <= x0 || y1 <= y0 {
+        None
+    } else {
+        Some(SRect::new(x0, y0, x1, y1))
+    }
+}
+
+/// Shared full/partial renderer. `edge` is in main raster edge units;
+/// `clear` is a device-pixel rectangle. `text_region` restricts text composition
+/// to a device rectangle; `None` computes the full text bounding box.
+fn render_into(
+    raster: &mut Raster,
+    tree: &Tree,
+    root: NodeId,
+    target: &CpuTarget,
+    edge: rustflash_render::geom::SRect,
+    clear: rustflash_render::geom::SRect,
+    text_region: Option<rustflash_render::geom::SRect>,
+) {
+    use rustflash_render::geom::SRect;
     let scale = target.scale.max(1);
-    let mut raster = Raster::new(target.width * scale, target.height * scale, target.antialias);
-    raster.begin_paint();
+    raster.begin_paint_clip(edge);
+    let full_w = target.width * scale;
+    let full_h = target.height * scale;
+    if clear.xmin == 0 && clear.ymin == 0 && clear.xmax == full_w as i32 && clear.ymax == full_h as i32 {
+        raster.img.fill(0);
+        raster.alpha_img.fill(0);
+    } else {
+        clear_device_rect(raster, clear);
+    }
+    // A partial transparent pass must still clear its old pixels. Clearing is
+    // done above even when the background alpha is zero.
     if target.background >> 24 != 0 {
         raster.add_background(target.background);
     }
@@ -48,8 +195,6 @@ pub fn paint_cpu(tree: &Tree, root: NodeId, target: &CpuTarget) -> Raster {
             jpeg_tables: empty_tables,
             antialias: target.antialias,
         };
-        // 文字以 2 倍倍率（hr*2）单独绘制后合成：4 倍盒式抗锯齿在
-        // 11–13px 小字上笔画发虚，8 倍超采样可显著锐化。
         paint_tree(tree, root, hr, hr * 2, &mut env, &mut |cache| {
             if cache.is_text {
                 text_caches.push(cache.clone());
@@ -59,9 +204,42 @@ pub fn paint_cpu(tree: &Tree, root: NodeId, target: &CpuTarget) -> Raster {
         });
     }
     raster.paint_bits();
-    if !text_caches.is_empty() {
-        // 文本离屏层：尺寸为设备像素的 2 倍，edge_clip 即 hr*2 的坐标空间。
-        // 只扫描文本包围盒内的行（对齐到 4），避免全屏空行开销。
+    if text_caches.is_empty() {
+        return;
+    }
+
+    let aa: i32 = if target.antialias { 4 } else { 1 };
+    let tw = target.width * scale * 2;
+    let th = target.height * scale * 2;
+    thread_local! {
+        static TEXT_RASTER: std::cell::RefCell<Option<Raster>> = const { std::cell::RefCell::new(None) };
+    }
+    let mut tr = TEXT_RASTER.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        let need = match slot.as_ref() {
+            Some(r) => r.width != tw || r.height != th || r.antialias != target.antialias,
+            None => true,
+        };
+        if need {
+            *slot = Some(Raster::new(tw, th, target.antialias));
+        }
+        slot.take().expect("text raster cached")
+    });
+
+    let (clip, composite) = if let Some(region) = text_region {
+        // One main device pixel is two text-layer pixels. Expand the text
+        // clip by one main pixel so glyph edges and downsampling are retained.
+        let pad = 2 * aa;
+        let align_down = |v: i32| (v.div_euclid(aa) * aa).max(0);
+        let align_up = |v: i32, max: i32| ((v + aa - 1).div_euclid(aa) * aa).min(max);
+        let clip = SRect::new(
+            align_down(region.xmin * 2 * aa - pad),
+            align_down(region.ymin * 2 * aa - pad),
+            align_up(region.xmax * 2 * aa + pad, (tw * aa as usize) as i32),
+            align_up(region.ymax * 2 * aa + pad, (th * aa as usize) as i32),
+        );
+        (clip, region)
+    } else {
         let (mut xmin, mut xmax, mut ymin, mut ymax) = (i32::MAX, i32::MIN, i32::MAX, i32::MIN);
         for cache in &text_caches {
             for e in &cache.edges {
@@ -73,56 +251,56 @@ pub fn paint_cpu(tree: &Tree, root: NodeId, target: &CpuTarget) -> Raster {
                 }
             }
         }
-        // 复用线程内缓存的文本层光栅，避免每帧为 2× 分辨率分配 ~20MB。
-        let tw = target.width * scale * 2;
-        let th = target.height * scale * 2;
-        thread_local! {
-            static TEXT_RASTER: std::cell::RefCell<Option<Raster>> = const { std::cell::RefCell::new(None) };
+        if xmin > xmax || ymin > ymax {
+            TEXT_RASTER.with(|cell| *cell.borrow_mut() = Some(tr));
+            return;
         }
-        let mut tr = TEXT_RASTER.with(|cell| {
-            let mut slot = cell.borrow_mut();
-            let need = match slot.as_ref() {
-                Some(r) => r.width != tw || r.height != th || r.antialias != target.antialias,
-                None => true,
-            };
-            if need {
-                *slot = Some(Raster::new(tw, th, target.antialias));
-            }
-            slot.take().expect("text raster cached")
-        });
-        if xmin <= xmax && ymin <= ymax {
-            // 抗锯齿时文本层边坐标空间为其尺寸的 4 倍（text_hr = 8×scale
-            // 每布局像素）；非抗锯齿时为尺寸的 1 倍（text_hr = 2×scale）。
-            let aa = if target.antialias { 4 } else { 1 };
-            let max_x = (tw * aa) as i32;
-            let max_y = (th * aa) as i32;
-            let clip = rustflash_render::geom::SRect::new(
-                (xmin.div_euclid(4) * 4).max(0),
-                (ymin.div_euclid(4) * 4).max(0),
-                ((xmax + 3).div_euclid(4) * 4).min(max_x),
-                ((ymax + 3).div_euclid(4) * 4).min(max_y),
-            );
-            tr.begin_paint_layer_clip(clip);
-            for cache in &text_caches {
-                tr.add_object(cache, None);
-            }
-            tr.paint_bits();
-            // 只合成包围盒对应的设备像素矩形：clip 为 text_hr 倍布局
-            // 坐标，设备坐标 = clip × scale / text_hr；文本层行号 =
-            // 主设备行 × 2。
-            let div = ((hr * 2) / scale as i32).max(1);
-            composite_text_layer(
-                &mut raster,
-                &tr,
-                (clip.xmin / div).max(0) as usize,
-                (clip.ymin / div).max(0) as usize,
-                (clip.xmax / div).min((target.width * scale) as i32) as usize,
-                (clip.ymax / div).min((target.height * scale) as i32) as usize,
-                target.width * scale,
-            );
+        let max_x = (tw * aa as usize) as i32;
+        let max_y = (th * aa as usize) as i32;
+        let clip = SRect::new(
+            (xmin.div_euclid(aa) * aa).max(0),
+            (ymin.div_euclid(aa) * aa).max(0),
+            ((xmax + aa - 1).div_euclid(aa) * aa).min(max_x),
+            ((ymax + aa - 1).div_euclid(aa) * aa).min(max_y),
+        );
+        let div = 2 * aa;
+        let composite = SRect::new(
+            (clip.xmin.div_euclid(div)).max(0),
+            (clip.ymin.div_euclid(div)).max(0),
+            ((clip.xmax + div - 1).div_euclid(div)).min(full_w as i32),
+            ((clip.ymax + div - 1).div_euclid(div)).min(full_h as i32),
+        );
+        (clip, composite)
+    };
+
+    if clip.xmax > clip.xmin && clip.ymax > clip.ymin {
+        tr.begin_paint_layer_clip(clip);
+        for cache in &text_caches {
+            tr.add_object(cache, None);
         }
-        TEXT_RASTER.with(|cell| *cell.borrow_mut() = Some(tr));
+        tr.paint_bits();
+        composite_text_layer(
+            raster,
+            &tr,
+            composite.xmin.max(0) as usize,
+            composite.ymin.max(0) as usize,
+            composite.xmax.min(full_w as i32).max(0) as usize,
+            composite.ymax.min(full_h as i32).max(0) as usize,
+            full_w,
+        );
     }
+    TEXT_RASTER.with(|cell| *cell.borrow_mut() = Some(tr));
+}
+
+pub fn paint_cpu(tree: &Tree, root: NodeId, target: &CpuTarget) -> Raster {
+    let scale = target.scale.max(1);
+    let w = target.width * scale;
+    let h = target.height * scale;
+    let aa: i32 = if target.antialias { 4 } else { 1 };
+    let mut raster = Raster::new(w, h, target.antialias);
+    let full = rustflash_render::geom::SRect::new(0, 0, w as i32, h as i32);
+    let edge = rustflash_render::geom::SRect::new(0, 0, (w * aa as usize) as i32, (h * aa as usize) as i32);
+    render_into(&mut raster, tree, root, target, edge, full, None);
     raster
 }
 
@@ -244,6 +422,40 @@ mod tests {
         let top = &rgba[(2 * 20 + 10) * 4..(2 * 20 + 10) * 4 + 3];
         let bottom = &rgba[(17 * 20 + 10) * 4..(17 * 20 + 10) * 4 + 3];
         assert!(top[0] > bottom[0] + 15, "top {:?} bottom {:?}", top, bottom);
+    }
+
+    #[test]
+    fn dirty_region_matches_full_repaint() {
+        for scale in [1, 2] {
+            let mut root = UiRoot::new(120.0, 60.0);
+            let id = root.mount(None, None);
+            let child = root.mount(None, Some(id));
+            {
+                let n = root.tree.node_mut(id);
+                n.explicit = crate::core::Size::new(120.0, 60.0);
+                n.actual = crate::core::Size::new(120.0, 60.0);
+                n.background_color = Some(Color::from_rgb(255, 255, 255));
+                let n = root.tree.node_mut(child);
+                n.explicit = crate::core::Size::new(80.0, 30.0);
+                n.actual = crate::core::Size::new(80.0, 30.0);
+                n.pos = (10.0, 10.0);
+                n.background_color = Some(Color::from_rgb(255, 255, 255));
+                n.text = "old".to_string();
+                n.color = Color::from_rgb(0, 0, 0);
+            }
+            let target = CpuTarget::new(120, 60).with_scale(scale);
+            let mut painter = CpuPainter::new(120, 60, scale, 0xFFFF_FFFF);
+            painter.paint_full(&root.tree, id);
+            root.tree.node_mut(child).text = "new text".to_string();
+            painter.paint_region(&root.tree, id, crate::core::Rect::new(10.0, 10.0, 80.0, 30.0));
+            let expected = paint_cpu_rgba(&root.tree, id, &target);
+            if painter.rgba() != expected.as_slice() {
+                let index = painter.rgba().iter().zip(expected.iter())
+                    .position(|(a, b)| a != b).unwrap();
+                panic!("scale {scale}: first difference at byte {index}: actual={} expected={}",
+                    painter.rgba()[index], expected[index]);
+            }
+        }
     }
 }
 

@@ -7,9 +7,18 @@ use super::types::{BoxDirection, Px, ScrollPolicy, Size};
 
 pub type NodeId = usize;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Node {
     pub class_name: &'static str,
+    /// 类型化视图的稳定 key；同一父节点下的 keyed 子节点通过它匹配。
+    pub key: Option<String>,
+    /// true 表示由 typed_ui Element 声明的节点，false 表示组件内部创建的节点。
+    pub typed_element: bool,
+    /// Declaration fingerprint used to skip validation when a view is unchanged.
+    pub declaration_hash: u64,
+    /// false 的节点是保留在 arena 中的 tombstone。NodeId 永不复用，
+    /// 这样 keyed reconciliation 可以安全地保留其他节点的标识。
+    pub alive: bool,
     pub parent: Option<NodeId>,
     /// 内容子节点。
     pub children: Vec<NodeId>,
@@ -47,6 +56,10 @@ impl Node {
     pub fn new(class_name: &'static str) -> Self {
         Self {
             class_name,
+            key: None,
+            typed_element: false,
+            declaration_hash: 0,
+            alive: true,
             parent: None,
             children: Vec::new(),
             raw_children: Vec::new(),

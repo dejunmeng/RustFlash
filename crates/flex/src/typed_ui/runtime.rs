@@ -4,12 +4,31 @@
 //! 点击派发、RGBA 帧缓冲与 `GpuScene` 场景维护都在这里完成，Web (wasm ABI)
 //! 与原生窗口共用。
 
-use crate::core::Color;
-use crate::display::cpu::{paint_cpu_rgba, CpuTarget};
+use crate::core::{Color, Rect};
+use crate::display::cpu::CpuPainter;
 use crate::display::gpu::paint_gpu_into;
 use rustflash_render::gpu::GpuScene;
 
 use super::{Element, Program, TextKey};
+use rustflash_render::geom::SRect;
+
+/// Which output buffers a host consumes. `Both` is the compatibility default;
+/// web and native hosts can select one backend after renderer detection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RenderBackend {
+    Cpu,
+    Gpu,
+    Both,
+}
+
+impl RenderBackend {
+    fn includes_cpu(self) -> bool {
+        matches!(self, Self::Cpu | Self::Both)
+    }
+    fn includes_gpu(self) -> bool {
+        matches!(self, Self::Gpu | Self::Both)
+    }
+}
 
 /// 运行一个类型化 Flex 应用所需的通用宿主状态。
 pub struct Runtime<State, Message> {
@@ -20,8 +39,12 @@ pub struct Runtime<State, Message> {
     /// 设备像素 / 布局像素的整数倍率（1 或 2）。
     scale: usize,
     background: Color,
-    rgba: Vec<u8>,
+    cpu: CpuPainter,
     gpu: GpuScene,
+    backend: RenderBackend,
+    /// Last presented device-pixel rectangle, shared with host dirty blits.
+    dirty_rect: Option<SRect>,
+    frame_id: u64,
 }
 
 impl<State, Message> Runtime<State, Message>
@@ -46,8 +69,11 @@ where
             height,
             scale: 1,
             background,
-            rgba: Vec::new(),
+            cpu: CpuPainter::new(width, height, 1, background.to_argb()),
             gpu: GpuScene::new(),
+            backend: RenderBackend::Both,
+            dirty_rect: None,
+            frame_id: 0,
         };
         app.repaint();
         app
@@ -96,17 +122,39 @@ where
     }
 
     pub fn rgba(&self) -> &[u8] {
-        &self.rgba
+        self.cpu.rgba()
     }
 
     pub fn gpu(&self) -> &GpuScene {
         &self.gpu
     }
 
+    pub fn backend(&self) -> RenderBackend {
+        self.backend
+    }
+
+    /// Select the active output backend. Switching backends performs a full
+    /// paint of the newly active output so fallback never displays stale data.
+    pub fn set_backend(&mut self, backend: RenderBackend) {
+        if self.backend == backend {
+            return;
+        }
+        self.backend = backend;
+        self.repaint();
+    }
+
+    pub fn dirty_rect(&self) -> Option<SRect> {
+        self.dirty_rect
+    }
+
+    pub fn frame_id(&self) -> u64 {
+        self.frame_id
+    }
+
     /// 向应用投递一条消息并重绘。
     pub fn send(&mut self, message: Message) {
         self.program.send(message);
-        self.repaint();
+        self.repaint_pending();
     }
 
     /// 调整逻辑视口尺寸（CSS 像素）与绘制倍率，保留状态并重绘。
@@ -114,7 +162,7 @@ where
         let width = width.max(1);
         let height = height.max(1);
         let scale = scale.max(1);
-        if width == self.width && height == self.height && scale == self.scale && !self.rgba.is_empty() {
+        if width == self.width && height == self.height && scale == self.scale && !self.cpu.rgba().is_empty() {
             return;
         }
         self.width = width;
@@ -124,37 +172,78 @@ where
         self.repaint();
     }
 
-    /// 重新生成 CPU RGBA 帧与 GPU 场景。
+    /// Force a full present of the active backend(s). Initialization and the
+    /// compatibility `Both` mode still produce both outputs; a selected CPU or
+    /// GPU host does not pay for the other backend on every update.
     pub fn repaint(&mut self) {
-        let root_id = self.program.root_id();
-        let rgba = {
+        self.cpu.resize(self.width, self.height, self.scale, self.background.to_argb());
+        if self.backend.includes_cpu() {
             let root = self.program.root();
-            paint_cpu_rgba(
-                &root.tree,
-                root_id,
-                &CpuTarget::new(self.width, self.height).with_scale(self.scale),
-            )
-        };
-        {
-            let root = self.program.root();
-            paint_gpu_into(
-                &root.tree,
-                root_id,
-                &mut self.gpu,
-                self.width,
-                self.height,
-                self.background.to_argb(),
-                self.scale,
-            );
+            self.cpu.paint_full(&root.tree, self.program.root_id());
         }
-        self.rgba = rgba;
+        if self.backend.includes_gpu() {
+            self.repaint_gpu();
+        }
+        self.dirty_rect = Some(SRect::new(0, 0, self.width() as i32, self.height() as i32));
+        self.frame_id = self.frame_id.wrapping_add(1);
+        // A full present also acknowledges any region queued by Program.
+        let _ = self.program.take_repaint_region();
+    }
+
+    fn repaint_gpu(&mut self) {
+        let root = self.program.root();
+        paint_gpu_into(
+            &root.tree,
+            self.program.root_id(),
+            &mut self.gpu,
+            self.width,
+            self.height,
+            self.background.to_argb(),
+            self.scale,
+        );
+    }
+
+    /// Consume the Program's dirty region. Unchanged messages are a no-op;
+    /// only the selected backend is regenerated.
+    pub fn repaint_pending(&mut self) -> bool {
+        let Some(region) = self.program.take_repaint_region() else {
+            return false;
+        };
+        let full = region.x <= 0.0
+            && region.y <= 0.0
+            && region.x + region.w >= self.width as f32
+            && region.y + region.h >= self.height as f32;
+        let mut device = if full {
+            SRect::new(0, 0, self.width() as i32, self.height() as i32)
+        } else {
+            logical_to_device(region, self.width, self.height, self.scale, 2)
+        };
+        if self.backend.includes_cpu() {
+            self.cpu.resize(self.width, self.height, self.scale, self.background.to_argb());
+            let needs_full = full || !self.cpu.is_initialized();
+            {
+                let root = self.program.root();
+                if needs_full {
+                    self.cpu.paint_full(&root.tree, self.program.root_id());
+                    device = SRect::new(0, 0, self.width() as i32, self.height() as i32);
+                } else {
+                    self.cpu.paint_region(&root.tree, self.program.root_id(), region);
+                }
+            }
+        }
+        if self.backend.includes_gpu() {
+            self.repaint_gpu();
+        }
+        self.dirty_rect = Some(device);
+        self.frame_id = self.frame_id.wrapping_add(1);
+        true
     }
 
     /// 指针按下；命中 `on_drag_at` 控件时开始拖动并重绘。
     pub fn pointer_down(&mut self, x: f32, y: f32) -> bool {
         let changed = self.program.pointer_down(x, y);
         if changed {
-            self.repaint();
+            self.repaint_pending();
         }
         changed
     }
@@ -163,7 +252,7 @@ where
     pub fn pointer_move(&mut self, x: f32, y: f32) -> bool {
         let changed = self.program.pointer_move(x, y);
         if changed {
-            self.repaint();
+            self.repaint_pending();
         }
         changed
     }
@@ -172,7 +261,7 @@ where
     pub fn pointer_leave(&mut self) -> bool {
         let changed = self.program.pointer_leave();
         if changed {
-            self.repaint();
+            self.repaint_pending();
         }
         changed
     }
@@ -181,7 +270,7 @@ where
     pub fn wheel(&mut self, x: f32, y: f32, delta: f32) -> bool {
         let changed = self.program.wheel(x, y, delta);
         if changed {
-            self.repaint();
+            self.repaint_pending();
         }
         changed
     }
@@ -195,7 +284,7 @@ where
     pub fn pointer_up_with_modifiers(&mut self, x: f32, y: f32, shift: bool, ctrl: bool) -> bool {
         let changed = self.program.pointer_up_with_modifiers(x, y, shift, ctrl);
         if changed {
-            self.repaint();
+            self.repaint_pending();
         }
         changed
     }
@@ -245,7 +334,7 @@ where
     pub fn tick_caret(&mut self, dt_ms: f32) -> bool {
         let changed = self.program.tick_caret(dt_ms);
         if changed {
-            self.repaint();
+            self.repaint_pending();
         }
         changed
     }
@@ -254,7 +343,7 @@ where
     pub fn insert_text(&mut self, text: &str) -> bool {
         let changed = self.program.insert_text(text);
         if changed {
-            self.repaint();
+            self.repaint_pending();
         }
         changed
     }
@@ -263,7 +352,7 @@ where
     pub fn set_focused_text(&mut self, text: &str, caret: usize, anchor: usize) -> bool {
         let changed = self.program.set_focused_text(text, caret, anchor);
         if changed {
-            self.repaint();
+            self.repaint_pending();
         }
         changed
     }
@@ -272,7 +361,7 @@ where
     pub fn text_key(&mut self, key: TextKey, shift: bool, ctrl: bool) -> bool {
         let changed = self.program.text_key(key, shift, ctrl);
         if changed {
-            self.repaint();
+            self.repaint_pending();
         }
         changed
     }
@@ -286,7 +375,7 @@ where
     pub fn select_all(&mut self) -> bool {
         let changed = self.program.select_all();
         if changed {
-            self.repaint();
+            self.repaint_pending();
         }
         changed
     }
@@ -295,8 +384,96 @@ where
     pub fn cut_selection(&mut self) -> Option<String> {
         let cut = self.program.cut_selection();
         if cut.is_some() {
-            self.repaint();
+            self.repaint_pending();
         }
         cut
+    }
+}
+
+fn logical_to_device(
+    region: Rect,
+    logical_width: usize,
+    logical_height: usize,
+    scale: usize,
+    padding: i32,
+) -> SRect {
+    let scale = scale.max(1) as i32;
+    let w = (logical_width as i32).saturating_mul(scale);
+    let h = (logical_height as i32).saturating_mul(scale);
+    let x0 = ((region.x * scale as f32).floor() as i32 - padding).clamp(0, w);
+    let y0 = ((region.y * scale as f32).floor() as i32 - padding).clamp(0, h);
+    let x1 = (((region.x + region.w) * scale as f32).ceil() as i32 + padding).clamp(0, w);
+    let y1 = (((region.y + region.h) * scale as f32).ceil() as i32 + padding).clamp(0, h);
+    if x1 <= x0 || y1 <= y0 {
+        SRect::new(0, 0, w, h)
+    } else {
+        SRect::new(x0, y0, x1, y1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct State {
+        count: usize,
+    }
+    enum Msg {
+        Inc,
+    }
+    fn update(state: &mut State, message: Msg) {
+        match message {
+            Msg::Inc => state.count += 1,
+        }
+    }
+    fn view(state: &State) -> Element<Msg> {
+        crate::typed_ui::column![crate::typed_ui::text(format!("count={}", state.count))
+            .key("count")
+            .size(80.0, 20.0)]
+    }
+
+    #[test]
+    fn backend_selection_skips_inactive_output() {
+        let mut app = Runtime::new(
+            200,
+            100,
+            Color::from_rgb(245, 247, 250),
+            State::default(),
+            update,
+            view,
+        );
+        app.set_backend(RenderBackend::Cpu);
+        let scene = app.gpu().scene_id;
+        let frame = app.frame_id();
+        app.send(Msg::Inc);
+        assert_eq!(app.gpu().scene_id, scene, "CPU-only update rebuilt GPU scene");
+        assert!(app.frame_id() > frame);
+        let rgba = app.rgba().to_vec();
+        app.set_backend(RenderBackend::Gpu);
+        let scene = app.gpu().scene_id;
+        app.send(Msg::Inc);
+        assert_eq!(app.rgba(), rgba.as_slice(), "GPU-only update changed CPU buffer");
+        assert_ne!(app.gpu().scene_id, scene);
+    }
+
+    #[test]
+    fn dirty_cpu_repaint_matches_full_present() {
+        let mut app = Runtime::new(
+            200,
+            100,
+            Color::from_rgb(245, 247, 250),
+            State::default(),
+            update,
+            view,
+        );
+        app.set_backend(RenderBackend::Cpu);
+        app.send(Msg::Inc);
+        let partial = app.rgba().to_vec();
+        let dirty = app.dirty_rect().expect("dirty rectangle");
+        assert!(dirty.xmin > 0 || dirty.ymin > 0 || dirty.xmax < 200 || dirty.ymax < 100,
+            "expected a local rather than full dirty rectangle: {dirty:?}");
+        app.repaint();
+        assert_eq!(partial, app.rgba());
     }
 }

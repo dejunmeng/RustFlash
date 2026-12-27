@@ -25,14 +25,23 @@ impl Tree {
     pub fn node_mut(&mut self, id: NodeId) -> &mut Node {
         &mut self.nodes[id]
     }
+    /// 返回仍然活跃的节点数。arena 长度不等于活跃节点数，因为删除的节点会
+    /// 留下 tombstone，从而保证其他节点的 NodeId 稳定。
     pub fn len(&self) -> usize {
-        self.nodes.len()
+        self.nodes.iter().filter(|n| n.alive).count()
     }
     pub fn is_empty(&self) -> bool {
-        self.nodes.is_empty()
+        self.len() == 0
     }
     pub fn ids(&self) -> Vec<NodeId> {
-        (0..self.nodes.len()).collect()
+        self.nodes
+            .iter()
+            .enumerate()
+            .filter_map(|(id, n)| if n.alive { Some(id) } else { None })
+            .collect()
+    }
+    pub fn is_alive(&self, id: NodeId) -> bool {
+        self.nodes.get(id).is_some_and(|n| n.alive)
     }
 
     pub fn add_child(&mut self, parent: NodeId, child: NodeId) {
@@ -83,6 +92,45 @@ impl Tree {
     }
     pub fn get_child_at(&self, id: NodeId, index: usize) -> Option<NodeId> {
         self.nodes[id].children.get(index).copied()
+    }
+
+    /// 收集一个子树中的所有活跃节点（包括 rawChildren）。
+    pub fn subtree_ids(&self, id: NodeId) -> Vec<NodeId> {
+        let mut result = Vec::new();
+        let mut stack = vec![id];
+        while let Some(current) = stack.pop() {
+            if !self.is_alive(current) || result.contains(&current) {
+                continue;
+            }
+            result.push(current);
+            let node = &self.nodes[current];
+            stack.extend(node.children.iter().copied());
+            stack.extend(node.raw_children.iter().copied());
+        }
+        result
+    }
+
+    /// 删除整棵子树，但保留 arena 中的 tombstone。被删除节点的 NodeId 不会
+    /// 被后续 add_node 重用，因此 reconciliation 不会误匹配新旧节点。
+    pub fn remove_subtree(&mut self, id: NodeId) {
+        if !self.is_alive(id) {
+            return;
+        }
+        let parent = self.nodes[id].parent;
+        if let Some(pid) = parent {
+            if self.is_alive(pid) {
+                self.nodes[pid].children.retain(|&c| c != id);
+                self.nodes[pid].raw_children.retain(|&c| c != id);
+            }
+        }
+        let ids = self.subtree_ids(id);
+        for current in ids {
+            let node = &mut self.nodes[current];
+            node.alive = false;
+            node.parent = None;
+            node.children.clear();
+            node.raw_children.clear();
+        }
     }
 
     pub fn resolve_actual(&mut self, id: NodeId, parent_avail: Option<Size>) -> Size {

@@ -130,6 +130,66 @@ macro_rules! flex_wasm_app {
             }
         }
 
+        /// Select the active renderer: 0=CPU, 1=GPU, 2=both. Hosts call this
+        /// after renderer detection so normal updates do not build both outputs.
+        #[no_mangle]
+        pub extern "C" fn rf_flex_set_backend(backend: i32) {
+            if let ::std::option::Option::Some(app) = __rf_app_slot().as_mut() {
+                let backend = match backend {
+                    0 => $crate::typed_ui::RenderBackend::Cpu,
+                    1 => $crate::typed_ui::RenderBackend::Gpu,
+                    2 => $crate::typed_ui::RenderBackend::Both,
+                    _ => return,
+                };
+                app.set_backend(backend);
+            }
+        }
+
+        #[no_mangle]
+        pub extern "C" fn rf_flex_frame_id() -> u64 {
+            match __rf_app_slot().as_ref() {
+                ::std::option::Option::Some(app) => app.frame_id(),
+                ::std::option::Option::None => 0,
+            }
+        }
+
+        #[no_mangle]
+        pub extern "C" fn rf_flex_dirty_valid() -> i32 {
+            match __rf_app_slot().as_ref() {
+                ::std::option::Option::Some(app) => app.dirty_rect().is_some() as i32,
+                ::std::option::Option::None => 0,
+            }
+        }
+
+        #[no_mangle]
+        pub extern "C" fn rf_flex_dirty_x0() -> i32 {
+            match __rf_app_slot().as_ref().and_then(|app| app.dirty_rect()) {
+                ::std::option::Option::Some(r) => r.xmin,
+                ::std::option::Option::None => 0,
+            }
+        }
+        #[no_mangle]
+        pub extern "C" fn rf_flex_dirty_y0() -> i32 {
+            match __rf_app_slot().as_ref().and_then(|app| app.dirty_rect()) {
+                ::std::option::Option::Some(r) => r.ymin,
+                ::std::option::Option::None => 0,
+            }
+        }
+        #[no_mangle]
+        pub extern "C" fn rf_flex_dirty_x1() -> i32 {
+            match __rf_app_slot().as_ref().and_then(|app| app.dirty_rect()) {
+                ::std::option::Option::Some(r) => r.xmax,
+                ::std::option::Option::None => 0,
+            }
+        }
+        #[no_mangle]
+        pub extern "C" fn rf_flex_dirty_y1() -> i32 {
+            match __rf_app_slot().as_ref().and_then(|app| app.dirty_rect()) {
+                ::std::option::Option::Some(r) => r.ymax,
+                ::std::option::Option::None => 0,
+            }
+        }
+
         /// 在逻辑坐标 `(x, y)` 处点击，返回应用 `value` 回调的当前值。
         #[no_mangle]
         pub extern "C" fn rf_flex_click(x: f32, y: f32) -> i32 {
