@@ -1,0 +1,195 @@
+# Reference / external repositories and tooling (not part of the project source)
+/Legacy/
+/tools/
+/.tools/
+
+# ---------------------------------------------------------------------------
+# Rust
+# ---------------------------------------------------------------------------
+/target/
+**/target/
+**/*.rs.bk
+*.pdb
+*.rlib
+*.rmeta
+*.profraw
+*.profdata
+# Cargo local override/config generated per developer
+.cargo/config.toml
+.cargo/config
+
+# ---------------------------------------------------------------------------
+# C# / .NET / Visual Studio
+# ---------------------------------------------------------------------------
+# Build results
+[Dd]ebug/
+[Dd]ebugPublic/
+[Rr]elease/
+[Rr]eleases/
+x64/
+x86/
+[Aa][Rr][Mm]/
+[Aa][Rr][Mm]64/
+bld/
+[Bb]in/
+[Oo]bj/
+[Ll]og/
+[Ll]ogs/
+[Ll]ive/
+Build/
+BuildResults/
+Results/
+artifacts/
+
+# Visual Studio cache / options / build files
+.vs/
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+*.userprefs
+*.aps
+*.ncb
+*.opendb
+*.opensdf
+*.sdf
+*.sln.ide/
+*.VC.db
+*.VC.VC.opendb
+*.ipch
+*.ilk
+*.obj
+*.pch
+*.pdb
+*.pgd
+*.rsp
+*.tlog
+*.idb
+*.lastbuildstate
+*.unsuccessfulbuild
+*.cachefile
+*.sourcelink
+*.nupkg
+*.snupkg
+*.vspx
+*.vspscc
+*.vssscc
+*.testlog
+*.trx
+*.coverage
+*.coveragexml
+*.psess
+*.vsp
+*.log
+[Pp]ackages/
+project.lock.json
+project.fragment.lock.json
+*.csproj.user
+*.vbproj.user
+*.fsproj.user
+*.dbml
+*.edmx
+*.designer.cs.bak
+# Roslyn / ReSharper / Rider
+*.rsuser
+.idea/
+*.DotSettings.user
+_ReSharper*/
+*.[Rr]e[Ss]harper
+*.sln.iml
+
+# ---------------------------------------------------------------------------
+# C / C++
+# ---------------------------------------------------------------------------
+# Compiled object files / binaries
+*.o
+*.obj
+*.lo
+*.la
+*.a
+*.lib
+*.dll
+*.exe
+*.out
+*.app
+*.so
+*.so.*
+*.dylib
+*.dSYM/
+*.dSYM.zip
+*.exp
+*.map
+
+# Precompiled headers / intermediate build artifacts
+*.gch
+*.pch
+*.pdb
+*.idb
+*.ipdb
+*.iobj
+*.ilk
+*.tlog
+*.pgd
+*.gcno
+*.gcda
+*.gcov
+*.lst
+*.d
+*.lto.o
+# CMake
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+install_manifest.txt
+CTestTestfile.cmake
+Testing/
+# Ninja / Meson
+.ninja_deps
+.ninja_log
+build.ninja
+compile_commands.json
+/build/
+/out/
+# Autotools
+Makefile.in
+aclocal.m4
+autom4te.cache/
+config.log
+config.status
+configure~
+.deps/
+.libs/
+*.loT
+*.loT
+# Coverage / profiling
+*.gcov
+*.lcov
+*.profraw
+perf.data*
+# Clang tooling
+compile_commands.json
+.cache/
+clangd/
+*.plist
+
+# ---------------------------------------------------------------------------
+# Misc / editors / OS
+# ---------------------------------------------------------------------------
+*.log
+*.tmp
+*.temp
+*.bak
+*.orig
+*.rej
+*.swp
+*.swo
+*~
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+*.code-workspace
+.DS_Store
+Thumbs.db
+desktop.ini

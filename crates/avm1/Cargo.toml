@@ -1,0 +1,11 @@
+[package]
+name = "rustflash-avm1"
+version = "0.1.0"
+edition = "2021"
+description = "Standalone AVM1 runtime for RustFlash"
+
+[lib]
+name = "rustflash_avm1"
+
+[dependencies]
+rustflash-render = { path = "../render" }

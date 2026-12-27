@@ -1,0 +1,16 @@
+[package]
+name = "rustflash-player"
+version = "0.1.0"
+edition = "2021"
+description = "RustFlash player orchestration and WebAssembly C ABI"
+
+[lib]
+name = "rustflash_player"
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+rustflash-render = { path = "../render" }
+rustflash-avm2 = { path = "../avm2" }
+rustflash-avm1 = { path = "../avm1" }
+rustflash-flex = { path = "../flex" }
+miniz_oxide = "0.8"

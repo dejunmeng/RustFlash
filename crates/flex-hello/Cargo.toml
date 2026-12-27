@@ -1,0 +1,12 @@
+[package]
+name = "rustflash-flex-hello"
+version = "0.1.0"
+edition = "2021"
+description = "Minimal HelloWorld sample built on the Rust Flex typed iced-style API"
+
+[lib]
+name = "rustflash_flex_hello"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+rustflash-flex = { path = "../flex" }

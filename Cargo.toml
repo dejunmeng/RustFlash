@@ -1,0 +1,26 @@
+[workspace]
+members = [".", "crates/render", "crates/avm2", "crates/avm1", "crates/player", "crates/flex", "crates/flex-hello", "crates/flex-demos"]
+resolver = "2"
+
+[package]
+name = "rustflash"
+version = "0.1.0"
+edition = "2021"
+description = "A clean-room Rust rewrite of the FlashPlayer/Raster SWF player, compiled to WebAssembly"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+rustflash-render = { path = "crates/render" }
+rustflash-avm2 = { path = "crates/avm2" }
+rustflash-avm1 = { path = "crates/avm1" }
+rustflash-player = { path = "crates/player" }
+rustflash-flex = { path = "crates/flex" }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

@@ -1,0 +1,12 @@
+[package]
+name = "rustflash-flex-demos"
+version = "0.1.0"
+edition = "2021"
+description = "Flexlib Demos — navigable browser for Legacy flexlib examples built with Rust Flexlib"
+
+[lib]
+name = "rustflash_flex_demos"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+rustflash-flex = { path = "../flex" }

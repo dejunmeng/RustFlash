@@ -1,0 +1,16 @@
+[package]
+name = "rustflash-avm2"
+version = "0.1.0"
+edition = "2021"
+description = "AVM2/ABC runtime for RustFlash"
+
+[lib]
+name = "rustflash_avm2"
+
+[dependencies]
+rustflash-render = { path = "../render" }
+jpeg-decoder = { version = "0.3", default-features = false }
+jxr = "0.5.3"
+miniz_oxide = "0.8"
+lzma-rs = "0.3"
+lyon_tessellation = "1.0"
