@@ -1,0 +1,607 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Cache-Control" content="no-store">
+<title>Scratch 2.0 Runtime · Rust/WASM</title>
+<style>
+  :root {
+    --bg: #eef3f9; --panel: #ffffff; --ink: #1f2a3a; --muted: #66768c;
+    --line: #d8e1ec; --blue: #4c97ff; --blue-d: #3373cc;
+    --orange: #ff8c1a; --green: #3fbf62; --red: #e5484d;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; min-height: 100%;
+    background: radial-gradient(1200px 600px at 8% -10%, #e3edff, var(--bg) 60%);
+    color: var(--ink);
+    font: 13px/1.55 "Segoe UI", system-ui, sans-serif;
+  }
+  header {
+    padding: 12px 22px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    background: rgba(255,255,255,.86); border-bottom: 1px solid var(--line);
+    backdrop-filter: blur(8px); position: sticky; top: 0; z-index: 5;
+  }
+  header h1 { font-size: 17px; margin: 0; }
+  header .sub { color: var(--muted); font-size: 12px; }
+  .badge {
+    margin-left: auto; padding: 4px 10px; border-radius: 999px; font-size: 11px;
+    background: #eaf1ff; color: #1e4fa8; border: 1px solid #cfe0ff;
+    font-variant-numeric: tabular-nums;
+  }
+  main {
+    max-width: 1180px; margin: 18px auto 40px; padding: 0 18px;
+    display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(300px, .85fr); gap: 16px;
+  }
+  @media (max-width: 940px) { main { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
+    box-shadow: 0 10px 30px rgba(31, 42, 58, .07); overflow: hidden;
+  }
+  .card h2 {
+    font-size: 12px; letter-spacing: .08em; color: var(--muted);
+    margin: 0; padding: 10px 14px; border-bottom: 1px solid var(--line); background: #fafcff;
+  }
+  .stage-bar {
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    padding: 10px 14px; border-bottom: 1px solid var(--line); background: #fbfdff;
+  }
+  .stage-bar .spacer { flex: 1; }
+  .stage-wrap { padding: 14px 14px 8px; background: #dfe8f4; }
+  .stage-wrap { display: flex; justify-content: center; overflow-x: auto; }
+  canvas {
+    display: block; width: 480px; height: 360px; background: #fff;
+    image-rendering: pixelated;
+    border-radius: 8px; border: 1px solid #c7d4e4; outline: none;
+    box-shadow: 0 2px 8px rgba(31, 42, 58, .10);
+    touch-action: none; cursor: default;
+  }
+  canvas.drop-hover { border-color: var(--orange); box-shadow: 0 0 0 3px rgba(255,140,26,.25); }
+  .hint { padding: 0 14px 12px; color: var(--muted); font-size: 12px; background: #dfe8f4; }
+  button, select {
+    font: inherit; padding: 7px 11px; border-radius: 9px; cursor: pointer;
+    border: 1px solid var(--line); background: #fff; color: var(--ink);
+  }
+  button:hover, select:hover { border-color: #b9c8dc; background: #f8fbff; }
+  button:active { transform: translateY(1px); }
+  button.green { background: linear-gradient(180deg, #56c975, #3fbf62); border-color: #33a653; color: #fff; font-weight: 600; }
+  button.red { background: linear-gradient(180deg, #ef6065, #e5484d); border-color: #cc3a3f; color: #fff; font-weight: 600; }
+  button.blue { background: linear-gradient(180deg, #66a5ff, #4c97ff); border-color: var(--blue-d); color: #fff; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 14px 14px; border-top: 1px solid var(--line); }
+  .controls label.check { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); }
+  .row { padding: 12px 14px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; border-bottom: 1px solid var(--line); }
+  .row:last-child { border-bottom: 0; }
+  .row .label { color: var(--muted); font-size: 12px; min-width: 68px; }
+  .status { padding: 8px 14px; color: #2f4058; background: #f7faff; border-top: 1px solid var(--line); font-size: 12px; }
+  .status b { color: #16427f; }
+  pre {
+    margin: 0; padding: 12px 14px 16px; white-space: pre-wrap; word-break: break-word;
+    font: 12px/1.55 Consolas, "Cascadia Mono", monospace; color: #243248;
+    max-height: 540px; overflow: auto;
+  }
+  .note { padding: 12px 14px; color: var(--muted); font-size: 12px; border-top: 1px solid var(--line); }
+  .note code { background: #f1f5fb; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+  #err {
+    display: none; margin: 0 14px 14px; padding: 10px 12px; border-radius: 9px;
+    background: #fff1ec; border: 1px solid #ffd4c6; color: #a13f1f;
+  }
+  input[type=file] { display: none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Scratch 2.0 Runtime</h1>
+  <span class="sub">Rust / WebAssembly port · load <code>.sb</code> / <code>.sb2</code>, click the green flag to run</span>
+  <span class="badge" id="wasmInfo">Loading scratch.wasm…</span>
+  <a class="badge" href="editor.html" style="text-decoration:none">Script Editor →</a>
+</header>
+<main>
+  <section class="card">
+    <h2>Stage (480 × 360 software rendering)</h2>
+    <div class="stage-bar">
+      <button id="btnRun" class="green" title="Green flag">▶ Green Flag</button>
+      <button id="btnStop" class="red" title="Stop all">■ Stop</button>
+      <span class="spacer"></span>
+      <label class="check"><input type="checkbox" id="chkTurbo"> Turbo</label>
+    </div>
+    <div class="stage-wrap">
+      <canvas id="stage" width="480" height="360" tabindex="0"></canvas>
+    </div>
+    <div class="hint">Drop a <code>.sb</code> / <code>.sb2</code> file onto the stage. Click the stage to give it keyboard focus; arrow keys and space are forwarded to the project. Sliders can be dragged with the mouse. <b>PacMan:</b> use the arrow keys. <b>Music and Dance:</b> click Green Flag to play the melody and stamp colored notes.</div>
+    <div class="controls">
+      <button id="btnNew" class="blue">New Project</button>
+      <button id="btnEmpty">Empty Stage</button>
+      <button id="btnOpen">Open .sb / .sb2</button>
+      <button id="btnExport">Export .sb2</button>
+      <select id="sample">
+        <option value="">Load sample project…</option>
+        <option value="samples/pong.sb2">Pong (built-in)</option>
+        <option value="samples/4 Pong.sb">Games / 4 Pong.sb</option>
+        <option value="samples/6 WHEEE.sb">Interactive Art / 6 WHEEE.sb</option>
+        <option value="samples/3 MelodyList.sb">Music and Dance / 3 MelodyList.sb</option>
+        <option value="samples/2 PacMan.sb">Games / 2 PacMan.sb</option>
+        <option value="samples/6 Aquarium.sb">Animation / 6 Aquarium.sb</option>
+        <option value="samples/3 FishChomp.sb">Games / 3 FishChomp.sb</option>
+      </select>
+      <input type="file" id="file" accept=".sb,.sb2,.sprite2">
+    </div>
+    <div class="status" id="status">Ready</div>
+    <div id="err"></div>
+  </section>
+  <section class="card">
+    <h2>Runtime Status</h2>
+    <pre id="info">Loading…</pre>
+    <div class="note">
+      Note: this page runs the Scratch 2.0 interpreter and <code>ScratchApp</code> through the
+      <code>rf_app_*</code> exports in <code>scratch.wasm</code>. Frames are software-rasterized
+      in Rust (including SVG costumes, variable sliders and list watchers) and written to the canvas each frame.
+      Note and drum blocks are synthesized with Web Audio; webcam video, sampled <code>play sound</code> playback,
+      and some editor dialogs are not wired to the browser yet.
+    </div>
+  </section>
+</main>
+<script>
+(() => {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const canvas = $('stage');
+  const ctx = canvas.getContext('2d');
+  const W = 480, H = 360;
+  const FRAME_MS = 1000 / 30;
+
+  let ex = null;
+  let wasmSize = 0;
+  let running = false;
+  let loadedName = '';
+  let imageData = null;
+  let acc = 0;
+  let lastTs = 0;
+  let idleFrames = 0;
+  let fpsFrames = 0;
+  let fpsWallStart = 0;
+  let fps = 0;
+  let uiTime = 0;
+  let wasmMemory = null;
+
+  // ---- Web Audio：把 wasm 中的 SoundEvent（note/drum）合成为声音 ----
+  let audioCtx = null;
+  let activeOscs = [];
+  const NOTE_WAVES = ['triangle','triangle','sine','sawtooth','sawtooth','triangle','triangle','sawtooth','sawtooth','sine','sawtooth','sine','triangle','triangle','sine','sine','triangle','triangle','triangle','sawtooth','sine'];
+  function ensureAudio() {
+    if (!audioCtx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      try { audioCtx = new AC(); } catch (_) { return null; }
+    }
+    if (audioCtx.state === 'suspended') {
+      try { audioCtx.resume().catch(() => {}); } catch (_) {}
+    }
+    return audioCtx;
+  }
+  function stopAllAudio() {
+    for (const osc of activeOscs) { try { osc.stop(); } catch (_) {} }
+    activeOscs = [];
+  }
+  function trackOsc(osc) {
+    activeOscs.push(osc);
+    osc.onended = () => { activeOscs = activeOscs.filter(o => o !== osc); };
+  }
+  function playNoteEvent(ev) {
+    const ctx = ensureAudio();
+    if (!ctx || ctx.state !== 'running') return;
+    const note = Number(ev.note);
+    if (!isFinite(note) || note <= 0) return;
+    const dur = Math.max(0.06, Math.min((Number(ev.durationMs) || 250) / 1000, 6));
+    const vol = Math.max(0, Math.min(100, Number(ev.volume) || 100)) / 100;
+    if (vol <= 0) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    const inst = Math.max(0, Math.min(NOTE_WAVES.length - 1, Math.round(Number(ev.instrument) || 0)));
+    osc.type = NOTE_WAVES[inst] || 'triangle';
+    osc.frequency.setValueAtTime(440 * Math.pow(2, (note - 69) / 12), now);
+    const peak = Math.max(0.0001, vol * 0.22);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(peak, now + 0.012);
+    gain.gain.exponentialRampToValueAtTime(peak * 0.72, Math.max(now + 0.02, now + dur * 0.7));
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + dur + 0.03);
+    trackOsc(osc);
+  }
+  function playDrumEvent(ev) {
+    const ctx = ensureAudio();
+    if (!ctx || ctx.state !== 'running') return;
+    const dur = Math.max(0.05, Math.min((Number(ev.durationMs) || 200) / 1000, 0.5));
+    const vol = Math.max(0, Math.min(100, Number(ev.volume) || 100)) / 100;
+    if (vol <= 0) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    const f0 = Math.max(50, 180 - (Number(ev.drum) || 1) * 4);
+    osc.frequency.setValueAtTime(f0, now);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(40, f0 * 0.45), now + dur);
+    gain.gain.setValueAtTime(Math.max(0.0001, vol * 0.25), now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + dur + 0.02);
+    trackOsc(osc);
+  }
+  function pollAudio() {
+    if (!ex || !ex.rf_app_audio_poll_build) return;
+    const ptr = ex.rf_app_audio_poll_build();
+    const len = ex.rf_app_audio_poll_len();
+    if (!len) return;
+    let events;
+    try { events = JSON.parse(decoderText(ptr, len)); } catch (_) { return; }
+    if (!Array.isArray(events)) return;
+    for (const ev of events) {
+      if (!ev || typeof ev !== 'object') continue;
+      if (ev.kind === 'note') playNoteEvent(ev);
+      else if (ev.kind === 'drum' || ev.kind === 'drum-loop') playDrumEvent(ev);
+    }
+  }
+
+  function showError(msg) {
+    const el = $('err');
+    el.style.display = 'block';
+    el.textContent = msg;
+  }
+  function clearError() { $('err').style.display = 'none'; }
+
+  function decoderText(ptr, len) {
+    const bytes = new Uint8Array(ex.memory.buffer, ptr, len);
+    return new TextDecoder('utf-8').decode(bytes);
+  }
+
+  function blit() {
+    if (!ex) return;
+    const len = ex.rf_app_frame_len();
+    if (len !== W * H * 4) return;
+    const ptr = ex.rf_app_frame_ptr();
+    try {
+      // 直接以 wasm 线性内存构造 ImageData 视图，省掉每帧 691KB 的 JS 侧拷贝。
+      const pixels = new Uint8ClampedArray(ex.memory.buffer, ptr, len);
+      ctx.putImageData(new ImageData(pixels, W, H), 0, 0);
+    } catch (_) {
+      if (!imageData) imageData = ctx.createImageData(W, H);
+      imageData.data.set(new Uint8Array(ex.memory.buffer, ptr, len));
+      ctx.putImageData(imageData, 0, 0);
+    }
+  }
+
+  function refreshInfo() {
+    if (!ex) return;
+    const ptr = ex.rf_app_info_build();
+    const len = ex.rf_app_info_len();
+    const text = decoderText(ptr, len);
+    $('info').textContent = text;
+    const threads = ex.rf_app_thread_count();
+    const turbo = ex.rf_app_turbo() === 1;
+    const state = running ? 'Running' : (threads > 0 ? 'Paused' : 'Stopped');
+    const extra = loadedName ? ' · Project ' + loadedName : '';
+    const fpsText = fps > 0 ? fps.toFixed(1) + ' fps' : '— fps';
+    $('status').innerHTML = '<b>' + state + '</b> · threads ' + threads +
+      ' · ' + fpsText + (turbo ? ' · Turbo' : '') + escapeHtml(extra);
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  function startRun() {
+    if (!ex) return;
+    clearError();
+    ensureAudio();
+    running = true;
+    idleFrames = 0;
+    acc = 0;
+    lastTs = performance.now();
+    ex.rf_app_green_flag();
+    blit();
+    refreshInfo();
+    canvas.focus();
+  }
+
+  function stopRun() {
+    if (!ex) return;
+    running = false;
+    stopAllAudio();
+    ex.rf_app_stop_all();
+    blit();
+    refreshInfo();
+  }
+
+  function ensureRunning() {
+    if (!ex || running) return;
+    running = true;
+    idleFrames = 0;
+    acc = 0;
+    lastTs = performance.now();
+  }
+
+  function loadBytes(bytes, name) {
+    if (!ex) return false;
+    clearError();
+    try {
+      const len = bytes.byteLength || bytes.length;
+      if (!len) { showError('Project file is empty'); return false; }
+      const ptr = ex.rf_app_prepare_buffer(len);
+      new Uint8Array(ex.memory.buffer, ptr, len).set(bytes);
+      const ok = ex.rf_app_load_project_buffer(len);
+      if (!ok) {
+        showError('Could not parse project: ' + (name || 'unknown file') + ' (expected .sb / .sb2)');
+        refreshInfo();
+        return false;
+      }
+      loadedName = name || '';
+      running = false;
+      stopAllAudio();
+      fps = 0; fpsFrames = 0; fpsWallStart = 0;
+      ex.rf_app_render();
+      blit();
+      refreshInfo();
+      startRun();
+      return true;
+    } catch (e) {
+      showError('Failed to load project: ' + (e && e.message ? e.message : e));
+      return false;
+    }
+  }
+
+  function resolveProjectUrl(p) {
+    // 相对路径按本页所在目录（web/）解析：内置示例都在 samples/ 下，
+    // 与 tools/serve.mjs / Live Server 仅服务 web/ 的范围一致。绝对 URL 与 / 开头的
+    // 路径原样使用。new URL 会负责对空格等字符编码。
+    return new URL(p, location.href).href;
+  }
+
+  async function loadUrl(url, name) {
+    clearError();
+    try {
+      const resp = await fetch(resolveProjectUrl(url), { cache: 'no-store' });
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      const buf = await resp.arrayBuffer();
+      loadBytes(new Uint8Array(buf), name || decodeURIComponent(url.split('/').pop() || 'project.sb'));
+    } catch (e) {
+      showError('Failed to fetch project: ' + (e && e.message ? e.message : e));
+    }
+  }
+
+  async function openFile(file) {
+    if (!file) return;
+    try {
+      const buf = await file.arrayBuffer();
+      loadBytes(new Uint8Array(buf), file.name);
+    } catch (e) {
+      showError('Failed to read file: ' + (e && e.message ? e.message : e));
+    }
+  }
+
+  function exportProject() {
+    if (!ex) return;
+    try {
+      const len = ex.rf_app_save_export();
+      if (len <= 0) { showError('Export failed'); return; }
+      const ptr = ex.rf_app_export_ptr();
+      const data = new Uint8Array(ex.memory.buffer, ptr, len).slice();
+      const blob = new Blob([data], { type: 'application/zip' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      const base = (loadedName || 'project').replace(/\.(sb2?|sprite2)$/i, '');
+      a.download = base + '.sb2';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    } catch (e) {
+      showError('Export failed: ' + (e && e.message ? e.message : e));
+    }
+  }
+
+  function stagePoint(ev) {
+    const r = canvas.getBoundingClientRect();
+    const x = (ev.clientX - r.left) * W / r.width;
+    const y = (ev.clientY - r.top) * H / r.height;
+    return [Math.max(0, Math.min(W, x)), Math.max(0, Math.min(H, y))];
+  }
+
+  function loop(ts) {
+    requestAnimationFrame(loop);
+    if (!ex) return;
+    if (!lastTs) lastTs = ts;
+    let dt = ts - lastTs;
+    lastTs = ts;
+    if (dt > 100) dt = 100;
+
+    if (running) {
+      acc += dt;
+      let steps = 0;
+      while (acc >= FRAME_MS && steps < 2) {
+        ex.rf_app_step(FRAME_MS);
+        acc -= FRAME_MS;
+        steps++;
+        fpsFrames++;
+        const threads = ex.rf_app_thread_count();
+        if (threads > 0) {
+          idleFrames = 0;
+        } else {
+          idleFrames++;
+        }
+      }
+      if (steps > 0) {
+        blit();
+        const now = performance.now();
+        if (!fpsWallStart) fpsWallStart = now;
+        if (now - fpsWallStart >= 500) {
+          fps = fpsFrames * 1000 / (now - fpsWallStart);
+          fpsFrames = 0;
+          fpsWallStart = now;
+        }
+        // 没有任何线程连续若干帧后自动暂停，等待绿旗/键盘/鼠标重新触发。
+        if (idleFrames > 6) {
+          running = false;
+          refreshInfo();
+        }
+      }
+    }
+    if (running) pollAudio();
+    uiTime += dt;
+    if (uiTime >= 200) {
+      uiTime = 0;
+      refreshInfo();
+    }
+  }
+
+  function bindEvents() {
+    $('btnRun').addEventListener('click', startRun);
+    $('btnStop').addEventListener('click', stopRun);
+    $('btnNew').addEventListener('click', () => {
+      clearError(); running = false; loadedName = 'Untitled'; stopAllAudio();
+      ex.rf_app_new_project(); blit(); refreshInfo(); startRun();
+    });
+    $('btnEmpty').addEventListener('click', () => {
+      clearError(); running = false; loadedName = ''; stopAllAudio();
+      ex.rf_app_new(); blit(); refreshInfo();
+    });
+    $('btnOpen').addEventListener('click', () => $('file').click());
+    $('file').addEventListener('change', ev => {
+      const f = ev.target.files && ev.target.files[0];
+      if (f) openFile(f);
+      ev.target.value = '';
+    });
+    $('btnExport').addEventListener('click', exportProject);
+    $('sample').addEventListener('change', ev => {
+      const url = ev.target.value;
+      if (url) {
+        const name = decodeURIComponent(url.split('/').pop() || url);
+        loadUrl(url, name);
+      }
+      ev.target.value = '';
+    });
+    $('chkTurbo').addEventListener('change', ev => {
+      if (!ex) return;
+      const cur = ex.rf_app_turbo() === 1;
+      if (cur !== ev.target.checked) ex.rf_app_toggle_turbo();
+      refreshInfo();
+    });
+
+    canvas.addEventListener('pointermove', ev => {
+      if (!ex) return;
+      const [x, y] = stagePoint(ev);
+      ex.rf_app_mouse_move(x, y);
+      blit();
+      refreshInfo();
+    });
+    canvas.addEventListener('pointerdown', ev => {
+      if (!ex) return;
+      ensureAudio();
+      canvas.focus();
+      if (canvas.setPointerCapture && ev.pointerId !== undefined) {
+        try { canvas.setPointerCapture(ev.pointerId); } catch (_) {}
+      }
+      const [x, y] = stagePoint(ev);
+      const hit = ex.rf_app_mouse_down(x, y);
+      if (hit && ex.rf_app_thread_count() > 0) ensureRunning();
+      blit();
+      refreshInfo();
+      ev.preventDefault();
+    });
+    const finishPointer = ev => {
+      if (!ex) return;
+      const [x, y] = stagePoint(ev);
+      if (ex.rf_app_mouse_up_at) {
+        ex.rf_app_mouse_up_at(x, y);
+      } else {
+        ex.rf_app_mouse_up();
+      }
+      blit();
+      refreshInfo();
+    };
+    window.addEventListener('pointerup', finishPointer);
+    window.addEventListener('pointercancel', finishPointer);
+
+    window.addEventListener('keydown', ev => {
+      if (!ex) return;
+      ensureAudio();
+      const tag = (ev.target && ev.target.tagName) || '';
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+      const charCode = ev.key && ev.key.length === 1 ? ev.key.charCodeAt(0) : 0;
+      const keyCode = ev.keyCode || 0;
+      ex.rf_app_key_down(charCode, keyCode);
+      if (ex.rf_app_thread_count() > 0) ensureRunning();
+      if ([' ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(ev.key)) {
+        ev.preventDefault();
+      }
+    });
+    window.addEventListener('keyup', ev => {
+      if (!ex) return;
+      const charCode = ev.key && ev.key.length === 1 ? ev.key.charCodeAt(0) : 0;
+      const keyCode = ev.keyCode || 0;
+      ex.rf_app_key_up(charCode, keyCode);
+    });
+
+    // 文件拖放
+    ['dragenter', 'dragover'].forEach(type => {
+      canvas.addEventListener(type, ev => {
+        ev.preventDefault();
+        canvas.classList.add('drop-hover');
+      });
+    });
+    ['dragleave', 'dragend'].forEach(type => {
+      canvas.addEventListener(type, ev => {
+        ev.preventDefault();
+        canvas.classList.remove('drop-hover');
+      });
+    });
+    canvas.addEventListener('drop', ev => {
+      ev.preventDefault();
+      canvas.classList.remove('drop-hover');
+      const f = ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
+      if (f) openFile(f);
+    });
+  }
+
+  (async () => {
+    try {
+      if (location.protocol === 'file:') {
+        throw new Error('Cannot fetch scratch.wasm from file://. Run "node tools/serve.mjs 8123" in the repository root, then open http://127.0.0.1:8123/web/scratch.html');
+      }
+      const resp = await fetch('scratch.wasm', { cache: 'no-store' });
+      if (!resp.ok) throw new Error('HTTP ' + resp.status + ': failed to load scratch.wasm');
+      const bytes = await resp.arrayBuffer();
+      wasmSize = bytes.byteLength;
+      const { instance } = await WebAssembly.instantiate(bytes, {});
+      ex = instance.exports;
+      wasmMemory = ex.memory;
+      if (!ex.rf_app_new || !ex.rf_app_step) {
+        throw new Error('scratch.wasm is missing rf_app_* exports; rebuild the wasm');
+      }
+      ex.rf_app_new();
+      bindEvents();
+      blit();
+      refreshInfo();
+      $('wasmInfo').textContent = 'scratch.wasm ' + (wasmSize / 1024).toFixed(1) + ' KB · Scratch 2 Runtime';
+      requestAnimationFrame(loop);
+
+      // 支持 ?project=相对路径 直接加载项目
+      const params = new URLSearchParams(location.search);
+      const proj = params.get('project');
+      if (proj) {
+        const name = decodeURIComponent(proj.split('/').pop() || proj);
+        loadUrl(proj, name);
+      }
+    } catch (e) {
+      showError('Load failed: ' + (e && e.message ? e.message : e));
+      $('info').textContent = String(e && e.stack ? e.stack : e);
+      $('wasmInfo').textContent = 'Load failed';
+    }
+  })();
+})();
+</script>
+</body>
+</html>

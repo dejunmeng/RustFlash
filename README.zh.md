@@ -19,6 +19,7 @@ RustFlash 是使用 Rust 编写的实验性 SWF 播放器、AVM 运行时和 Web
 - PCM、MP3、流式音频和 Web Audio 播放。
 - Loader、图片编解码以及 AVM2 相关运行时模块。
 - Rust-native Flex/MX、类似 iced 的声明式 UI、Flexlib 示例和 Tweener。
+- Scratch 2.0 运行时、积木编辑器、项目读写以及浏览器 WASM 演示。
 
 ## 截图
 
@@ -37,6 +38,14 @@ RustFlash 是使用 Rust 编写的实验性 SWF 播放器、AVM 运行时和 Web
 | Flex HelloWorld | Flexlib MDI 窗口 | Flexlib AdvancedDataGrid |
 | --- | --- | --- |
 | ![Rust Flex HelloWorld](assets/screenshots/flex-hello.png) | ![Flexlib MDI 示例](assets/screenshots/flexlib-mdi.png) | ![Flexlib AdvancedDataGrid 示例](assets/screenshots/flexlib-datagrid.png) |
+
+### Scratch 2.0 运行时与编辑器
+
+Scratch crate 提供 Rust/WASM stage 播放器和基于积木的脚本编辑器，并附带 `.sb`、`.sb2` 示例项目：
+
+| Scratch stage 播放器 — Pong | Scratch 脚本编辑器 — Pong |
+| --- | --- |
+| ![RustFlash Scratch stage 播放器](assets/screenshots/scratch.png) | ![RustFlash Scratch 脚本编辑器](assets/screenshots/scratch-editor.png) |
 
 ## 快速试用
 
@@ -59,6 +68,8 @@ py -m http.server 8000 --directory web
 - `http://localhost:8000/` — SWF 播放器。
 - `http://localhost:8000/FlexDemo.html` — Flex HelloWorld 示例。
 - `http://localhost:8000/FlexDemos.html` — Flexlib 示例浏览器。
+- `http://localhost:8000/scratch.html` — Scratch 2.0 stage 播放器。
+- `http://localhost:8000/editor.html` — Scratch 脚本编辑器。
 
 也可以使用 VS Code Live Server 等静态服务器。页面中的 `file://` 内嵌资源是离线回退方案，但 HTTP 方式更适合加载 WASM、示例和字体。
 
@@ -194,9 +205,9 @@ Copy-Item target\wasm32-unknown-unknown\release\rustflash_flex_demos.wasm web\fl
 
 ## 致谢与第三方通知
 
-RustFlash 感谢 [Ruffle](https://github.com/ruffle-rs/ruffle) 项目在 SWF/AVM 方面的参考实现，以及 [Flexlib](https://github.com/flex-users/flexlib) 项目提供的 Flex 组件与示例。
+RustFlash 感谢 [Ruffle](https://github.com/ruffle-rs/ruffle) 项目在 SWF/AVM 方面的参考实现、[Flexlib](https://github.com/flex-users/flexlib) 项目提供的 Flex 组件与示例，以及 [Scratch 开源项目](https://github.com/LLK)（尤其是 [Scratch 2.0/Flash](https://github.com/LLK/scratch-flash) 和 [Scratch 1.4 源码发布](http://info.scratch.mit.edu/Source_Code)）提供的 Scratch 运行时/编辑器移植参考与素材。
 
-Ruffle 采用 **MIT OR Apache License 2.0** 双许可，Flexlib 采用 **MIT License**。其版权与许可通知见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)，上游完整许可证文本见 [`licenses/`](licenses/)。
+Ruffle 采用 **MIT OR Apache License 2.0** 双许可，Flexlib 采用 **MIT License**。其版权与许可通知见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)，上游完整许可证文本见 [`licenses/`](licenses/)。Scratch 源码和示例项目保留其各自的上游许可证。
 
 ## License
 

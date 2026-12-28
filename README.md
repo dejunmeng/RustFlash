@@ -19,6 +19,7 @@ The project does not require the Adobe Flash Player plugin and does not use `was
 - PCM, MP3, streaming audio, and Web Audio playback.
 - Loaders, image codecs, and AVM2-related runtime modules.
 - Rust-native Flex/MX, an iced-style declarative UI, Flexlib demos, and Tweener.
+- Scratch 2.0 runtime, block editor, project I/O, and browser WASM demos.
 
 ## Screenshots
 
@@ -37,6 +38,14 @@ The Rust-native Flex/MX implementation and Flexlib examples:
 | Flex HelloWorld | Flexlib MDI windows | Flexlib AdvancedDataGrid |
 | --- | --- | --- |
 | ![Rust Flex HelloWorld](assets/screenshots/flex-hello.png) | ![Flexlib MDI demo](assets/screenshots/flexlib-mdi.png) | ![Flexlib AdvancedDataGrid demo](assets/screenshots/flexlib-datagrid.png) |
+
+### Scratch 2.0 runtime and editor
+
+The Scratch crate includes a Rust/WASM stage player and a block-based script editor, with bundled `.sb` and `.sb2` projects:
+
+| Scratch stage player — Pong | Scratch script editor — Pong |
+| --- | --- |
+| ![RustFlash Scratch stage player](assets/screenshots/scratch.png) | ![RustFlash Scratch script editor](assets/screenshots/scratch-editor.png) |
 
 ## Quick start
 
@@ -59,6 +68,8 @@ Then open:
 - `http://localhost:8000/` — SWF player.
 - `http://localhost:8000/FlexDemo.html` — Flex HelloWorld example.
 - `http://localhost:8000/FlexDemos.html` — Flexlib demo browser.
+- `http://localhost:8000/scratch.html` — Scratch 2.0 stage player.
+- `http://localhost:8000/editor.html` — Scratch script editor.
 
 You can also use a static server such as VS Code Live Server. The `file://` embedded assets provide an offline fallback, but HTTP is more reliable for loading WASM, samples, and fonts.
 
@@ -190,9 +201,9 @@ To deploy the `web/` directory directly, open **Settings → Pages → Build and
 
 ## Acknowledgments and third-party notices
 
-RustFlash thanks the [Ruffle](https://github.com/ruffle-rs/ruffle) project for its SWF/AVM reference implementation and the [Flexlib](https://github.com/flex-users/flexlib) project for its Flex components and examples.
+RustFlash thanks the [Ruffle](https://github.com/ruffle-rs/ruffle) project for its SWF/AVM reference implementation, the [Flexlib](https://github.com/flex-users/flexlib) project for its Flex components and examples, and the [Scratch open-source projects](https://github.com/LLK) — especially [Scratch 2.0/Flash](https://github.com/LLK/scratch-flash) and the [Scratch 1.4 source-code release](http://info.scratch.mit.edu/Source_Code) — for the Scratch runtime/editor port and reference materials.
 
-Ruffle is available under **MIT OR Apache License 2.0**, and Flexlib is available under the **MIT License**. Their copyright and license notices are preserved in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md), with the upstream license texts in [`licenses/`](licenses/).
+Ruffle is available under **MIT OR Apache License 2.0**, and Flexlib is available under the **MIT License**. Their copyright and license notices are preserved in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md), with the upstream license texts in [`licenses/`](licenses/). Scratch source code and sample projects retain their respective upstream licenses.
 
 ## License
 

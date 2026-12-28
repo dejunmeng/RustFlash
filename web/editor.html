@@ -1,0 +1,590 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Cache-Control" content="no-store">
+<title>Scratch 2.0 Editor · Rust/WASM</title>
+<style>
+  :root {
+    --bg: #eef3f9; --panel: #ffffff; --ink: #1f2a3a; --muted: #66768c;
+    --line: #d8e1ec; --blue: #4c97ff; --blue-d: #3373cc;
+    --orange: #ff8c1a; --green: #3fbf62; --red: #e5484d;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; min-height: 100%;
+    background: radial-gradient(1200px 600px at 8% -10%, #e3edff, var(--bg) 60%);
+    color: var(--ink);
+    font: 13px/1.55 "Segoe UI", system-ui, sans-serif;
+  }
+  header {
+    padding: 10px 18px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    background: rgba(255,255,255,.86); border-bottom: 1px solid var(--line);
+    backdrop-filter: blur(8px); position: sticky; top: 0; z-index: 5;
+  }
+  header h1 { font-size: 16px; margin: 0; }
+  header .sub { color: var(--muted); font-size: 12px; }
+  header .spacer { flex: 1; }
+  header a { color: #1e4fa8; text-decoration: none; border: 1px solid #cfe0ff; background: #eaf1ff; padding: 4px 10px; border-radius: 999px; font-size: 12px; }
+  .badge {
+    padding: 4px 10px; border-radius: 999px; font-size: 11px;
+    background: #eaf1ff; color: #1e4fa8; border: 1px solid #cfe0ff;
+    font-variant-numeric: tabular-nums;
+  }
+  .toolbar {
+    max-width: 1240px; margin: 10px auto 0; padding: 8px 14px;
+    display: flex; gap: 8px; flex-wrap: wrap; align-items: center;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    box-shadow: 0 8px 24px rgba(31,42,58,.06);
+  }
+  .toolbar .spacer { flex: 1; }
+  button, select {
+    font: inherit; padding: 6px 10px; border-radius: 8px; cursor: pointer;
+    border: 1px solid var(--line); background: #fff; color: var(--ink);
+  }
+  button:hover, select:hover { border-color: #b9c8dc; background: #f8fbff; }
+  button:active { transform: translateY(1px); }
+  button.green { background: linear-gradient(180deg, #56c975, #3fbf62); border-color: #33a653; color: #fff; font-weight: 600; }
+  button.red { background: linear-gradient(180deg, #ef6065, #e5484d); border-color: #cc3a3f; color: #fff; font-weight: 600; }
+  button.blue { background: linear-gradient(180deg, #66a5ff, #4c97ff); border-color: var(--blue-d); color: #fff; }
+  .stage-wrap {
+    max-width: 1240px; margin: 10px auto 12px; padding: 0 14px;
+    overflow-x: auto;
+  }
+  canvas {
+    display: block; width: 1200px; height: 720px; margin: 0 auto;
+    image-rendering: pixelated;
+    background: #f7f8f9; border-radius: 10px; border: 1px solid #c7d4e4;
+    outline: none; box-shadow: 0 14px 36px rgba(31,42,58,.12);
+    touch-action: none; cursor: grab;
+  }
+  canvas.dragging { cursor: grabbing; }
+  .status-wrap {
+    max-width: 1240px; margin: 0 auto 34px; padding: 0 14px;
+  }
+  .status-card {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    padding: 10px 14px;
+  }
+  .hint { color: var(--muted); font-size: 12px; margin-bottom: 8px; }
+  .hint code { background: #f1f5fb; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+  pre {
+    margin: 0; white-space: pre-wrap; word-break: break-word;
+    font: 12px/1.55 Consolas, "Cascadia Mono", monospace; color: #243248;
+  }
+  #err {
+    display: none; margin: 10px auto 0; max-width: 1240px; padding: 10px 12px; border-radius: 9px;
+    background: #fff1ec; border: 1px solid #ffd4c6; color: #a13f1f;
+  }
+  input[type=file] { display: none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Scratch 2.0 Editor</h1>
+  <span class="sub">Rust / WebAssembly port · drag blocks from the palette into the scripts pane</span>
+  <span class="spacer"></span>
+  <span class="badge" id="wasmInfo">Loading scratch.wasm…</span>
+  <a href="scratch.html">Stage Player →</a>
+</header>
+
+<div class="toolbar">
+  <button id="btnRun" class="green">▶ Green Flag</button>
+  <button id="btnStop" class="red">■ Stop</button>
+  <label class="check"><input type="checkbox" id="chkTurbo"> Turbo</label>
+  <span class="spacer"></span>
+  <button id="btnNew" class="blue">New Project</button>
+  <button id="btnEmpty">Empty Stage</button>
+  <button id="btnOpen">Open .sb / .sb2</button>
+  <button id="btnExport">Export .sb2</button>
+  <select id="sample">
+    <option value="">Load sample project…</option>
+    <option value="samples/pong.sb2">Pong (built-in)</option>
+    <option value="samples/4 Pong.sb">Games / 4 Pong.sb</option>
+    <option value="samples/6 WHEEE.sb">Interactive Art / 6 WHEEE.sb</option>
+    <option value="samples/3 MelodyList.sb">Music and Dance / 3 MelodyList.sb</option>
+    <option value="samples/2 PacMan.sb">Games / 2 PacMan.sb</option>
+    <option value="samples/6 Aquarium.sb">Animation / 6 Aquarium.sb</option>
+    <option value="samples/3 FishChomp.sb">Games / 3 FishChomp.sb</option>
+  </select>
+  <input type="file" id="file" accept=".sb,.sb2,.sprite2">
+</div>
+
+<div id="err"></div>
+
+<div class="stage-wrap">
+  <canvas id="editor" width="1200" height="720" tabindex="0"></canvas>
+</div>
+
+<div class="status-wrap">
+  <div class="status-card">
+    <div class="hint">
+      Controls: click a category on the right to switch the block palette; drag a block from the palette
+      into the scripts pane to place or snap it; drag existing scripts to move them (drop outside the scripts
+      pane to delete); use the mouse wheel to scroll the palette or scripts. Click a sprite in the lower-left
+      list to switch the edited object; click/drag on the stage to send mouse and keyboard events to the
+      running project (including watcher sliders).
+    </div>
+    <pre id="statusText">Loading…</pre>
+  </div>
+</div>
+
+<script>
+(() => {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const canvas = $('editor');
+  const ctx = canvas.getContext('2d');
+  const W = 1200, H = 720;
+  const FRAME_MS = 1000 / 30;
+
+  let ex = null;
+  let wasmSize = 0;
+  let running = false;
+  let loadedName = '';
+  let imageData = null;
+  let acc = 0;
+  let lastTs = 0;
+  let idleFrames = 0;
+  let statusDirty = true;
+
+  // ---- Web Audio：把 wasm 中的 SoundEvent（note/drum）合成为声音 ----
+  let audioCtx = null;
+  let activeOscs = [];
+  const NOTE_WAVES = ['triangle','triangle','sine','sawtooth','sawtooth','triangle','triangle','sawtooth','sawtooth','sine','sawtooth','sine','triangle','triangle','sine','sine','triangle','triangle','triangle','sawtooth','sine'];
+  function ensureAudio() {
+    if (!audioCtx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      try { audioCtx = new AC(); } catch (_) { return null; }
+    }
+    if (audioCtx.state === 'suspended') {
+      try { audioCtx.resume().catch(() => {}); } catch (_) {}
+    }
+    return audioCtx;
+  }
+  function stopAllAudio() {
+    for (const osc of activeOscs) { try { osc.stop(); } catch (_) {} }
+    activeOscs = [];
+  }
+  function trackOsc(osc) {
+    activeOscs.push(osc);
+    osc.onended = () => { activeOscs = activeOscs.filter(o => o !== osc); };
+  }
+  function playNoteEvent(ev) {
+    const ctx = ensureAudio();
+    if (!ctx || ctx.state !== 'running') return;
+    const note = Number(ev.note);
+    if (!isFinite(note) || note <= 0) return;
+    const dur = Math.max(0.06, Math.min((Number(ev.durationMs) || 250) / 1000, 6));
+    const vol = Math.max(0, Math.min(100, Number(ev.volume) || 100)) / 100;
+    if (vol <= 0) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    const inst = Math.max(0, Math.min(NOTE_WAVES.length - 1, Math.round(Number(ev.instrument) || 0)));
+    osc.type = NOTE_WAVES[inst] || 'triangle';
+    osc.frequency.setValueAtTime(440 * Math.pow(2, (note - 69) / 12), now);
+    const peak = Math.max(0.0001, vol * 0.22);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(peak, now + 0.012);
+    gain.gain.exponentialRampToValueAtTime(peak * 0.72, Math.max(now + 0.02, now + dur * 0.7));
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + dur + 0.03);
+    trackOsc(osc);
+  }
+  function playDrumEvent(ev) {
+    const ctx = ensureAudio();
+    if (!ctx || ctx.state !== 'running') return;
+    const dur = Math.max(0.05, Math.min((Number(ev.durationMs) || 200) / 1000, 0.5));
+    const vol = Math.max(0, Math.min(100, Number(ev.volume) || 100)) / 100;
+    if (vol <= 0) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    const f0 = Math.max(50, 180 - (Number(ev.drum) || 1) * 4);
+    osc.frequency.setValueAtTime(f0, now);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(40, f0 * 0.45), now + dur);
+    gain.gain.setValueAtTime(Math.max(0.0001, vol * 0.25), now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + dur + 0.02);
+    trackOsc(osc);
+  }
+  function pollAudio() {
+    if (!ex || !ex.rf_app_audio_poll_build) return;
+    const ptr = ex.rf_app_audio_poll_build();
+    const len = ex.rf_app_audio_poll_len();
+    if (!len) return;
+    let events;
+    try { events = JSON.parse(decodeText(ptr, len)); } catch (_) { return; }
+    if (!Array.isArray(events)) return;
+    for (const ev of events) {
+      if (!ev || typeof ev !== 'object') continue;
+      if (ev.kind === 'note') playNoteEvent(ev);
+      else if (ev.kind === 'drum' || ev.kind === 'drum-loop') playDrumEvent(ev);
+    }
+  }
+
+  function showError(msg) {
+    const el = $('err');
+    el.style.display = 'block';
+    el.textContent = msg;
+  }
+  function clearError() { $('err').style.display = 'none'; }
+
+  function decodeText(ptr, len) {
+    const bytes = new Uint8Array(ex.memory.buffer, ptr, len);
+    return new TextDecoder('utf-8').decode(bytes);
+  }
+
+  function blit() {
+    if (!ex) return;
+    const len = ex.rf_app_editor_frame_len();
+    if (len !== W * H * 4) return;
+    const ptr = ex.rf_app_editor_frame_ptr();
+    try {
+      const pixels = new Uint8ClampedArray(ex.memory.buffer, ptr, len);
+      ctx.putImageData(new ImageData(pixels, W, H), 0, 0);
+    } catch (_) {
+      if (!imageData) imageData = ctx.createImageData(W, H);
+      imageData.data.set(new Uint8Array(ex.memory.buffer, ptr, len));
+      ctx.putImageData(imageData, 0, 0);
+    }
+  }
+
+  function refreshStatus() {
+    if (!ex) return;
+    const ptr = ex.rf_app_editor_status_build();
+    const len = ex.rf_app_editor_status_len();
+    let text = decodeText(ptr, len);
+    const threads = ex.rf_app_thread_count();
+    const state = running ? 'Running' : (threads > 0 ? 'Paused' : 'Stopped');
+    const extra = loadedName ? ' · Project ' + loadedName : '';
+    $('statusText').textContent = 'Runtime: ' + state + ' · threads ' + threads +
+      (ex.rf_app_turbo() === 1 ? ' · Turbo' : '') + extra + '\n' + text;
+  }
+
+  function renderEditor() {
+    if (!ex) return;
+    ex.rf_app_editor_render();
+    blit();
+    refreshStatus();
+    statusDirty = false;
+  }
+
+  function startRunning() {
+    if (!ex) return;
+    ensureAudio();
+    running = true;
+    idleFrames = 0;
+    acc = 0;
+    lastTs = performance.now();
+    canvas.focus();
+  }
+
+  function greenFlag() {
+    if (!ex) return;
+    clearError();
+    ex.rf_app_green_flag();
+    startRunning();
+    renderEditor();
+  }
+
+  function stopAll() {
+    if (!ex) return;
+    running = false;
+    stopAllAudio();
+    ex.rf_app_stop_all();
+    renderEditor();
+  }
+
+  function ensureRunning() {
+    if (!ex || running) return;
+    startRunning();
+  }
+
+  async function newProject() {
+    if (!ex) return;
+    clearError();
+    running = false;
+    stopAllAudio();
+    loadedName = 'Untitled';
+    ex.rf_app_new_project();
+    renderEditor();
+  }
+
+  async function newEmpty() {
+    if (!ex) return;
+    clearError();
+    running = false;
+    stopAllAudio();
+    loadedName = '';
+    ex.rf_app_new();
+    renderEditor();
+  }
+
+  function loadBytes(bytes, name) {
+    if (!ex) return false;
+    clearError();
+    try {
+      const len = bytes.byteLength || bytes.length;
+      if (!len) { showError('Project file is empty'); return false; }
+      const ptr = ex.rf_app_prepare_buffer(len);
+      new Uint8Array(ex.memory.buffer, ptr, len).set(bytes);
+      const ok = ex.rf_app_load_project_buffer(len);
+      if (!ok) {
+        showError('Could not parse project: ' + (name || 'unknown file'));
+        renderEditor();
+        return false;
+      }
+      loadedName = name || '';
+      running = false;
+      stopAllAudio();
+      idleFrames = 0;
+      renderEditor();
+      return true;
+    } catch (e) {
+      showError('Failed to load project: ' + (e && e.message ? e.message : e));
+      return false;
+    }
+  }
+
+  function resolveProjectUrl(p) {
+    return new URL(p, location.href).href;
+  }
+
+  async function loadUrl(url, name) {
+    clearError();
+    try {
+      const resp = await fetch(resolveProjectUrl(url), { cache: 'no-store' });
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      const buf = await resp.arrayBuffer();
+      loadBytes(new Uint8Array(buf), name || decodeURIComponent(url.split('/').pop() || 'project.sb'));
+    } catch (e) {
+      showError('Failed to fetch project: ' + (e && e.message ? e.message : e));
+    }
+  }
+
+  async function openFile(file) {
+    if (!file) return;
+    try {
+      const buf = await file.arrayBuffer();
+      loadBytes(new Uint8Array(buf), file.name);
+    } catch (e) {
+      showError('Failed to read file: ' + (e && e.message ? e.message : e));
+    }
+  }
+
+  function exportProject() {
+    if (!ex) return;
+    try {
+      const len = ex.rf_app_save_export();
+      if (len <= 0) { showError('Export failed'); return; }
+      const ptr = ex.rf_app_export_ptr();
+      const data = new Uint8Array(ex.memory.buffer, ptr, len).slice();
+      const blob = new Blob([data], { type: 'application/zip' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      const base = (loadedName || 'project').replace(/\.(sb2?|sprite2)$/i, '');
+      a.download = base + '.sb2';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    } catch (e) {
+      showError('Export failed: ' + (e && e.message ? e.message : e));
+    }
+  }
+
+  function canvasPoint(ev) {
+    const r = canvas.getBoundingClientRect();
+    const x = (ev.clientX - r.left) * W / r.width;
+    const y = (ev.clientY - r.top) * H / r.height;
+    return [Math.max(0, Math.min(W, x)), Math.max(0, Math.min(H, y))];
+  }
+
+  function loop(ts) {
+    requestAnimationFrame(loop);
+    if (!ex) return;
+    if (!lastTs) lastTs = ts;
+    let dt = ts - lastTs;
+    lastTs = ts;
+    if (dt > 100) dt = 100;
+    if (running) {
+      acc += dt;
+      let steps = 0;
+      while (acc >= FRAME_MS && steps < 2) {
+        ex.rf_app_step(FRAME_MS);
+        acc -= FRAME_MS;
+        steps++;
+        const threads = ex.rf_app_thread_count();
+        if (threads > 0) idleFrames = 0; else idleFrames++;
+      }
+      if (steps > 0) {
+        pollAudio();
+        renderEditor();
+        if (idleFrames > 6) {
+          running = false;
+          refreshStatus();
+        }
+      }
+    } else if (statusDirty) {
+      refreshStatus();
+      statusDirty = false;
+    }
+  }
+
+  function bindEvents() {
+    $('btnRun').addEventListener('click', greenFlag);
+    $('btnStop').addEventListener('click', stopAll);
+    $('btnNew').addEventListener('click', newProject);
+    $('btnEmpty').addEventListener('click', newEmpty);
+    $('btnOpen').addEventListener('click', () => $('file').click());
+    $('file').addEventListener('change', ev => {
+      const f = ev.target.files && ev.target.files[0];
+      if (f) openFile(f);
+      ev.target.value = '';
+    });
+    $('btnExport').addEventListener('click', exportProject);
+    $('sample').addEventListener('change', ev => {
+      const url = ev.target.value;
+      if (url) {
+        const name = decodeURIComponent(url.split('/').pop() || url);
+        loadUrl(url, name);
+      }
+      ev.target.value = '';
+    });
+    $('chkTurbo').addEventListener('change', ev => {
+      if (!ex) return;
+      const cur = ex.rf_app_turbo() === 1;
+      if (cur !== ev.target.checked) ex.rf_app_toggle_turbo();
+      renderEditor();
+    });
+
+    let pointerActive = false;
+    canvas.addEventListener('pointerdown', ev => {
+      if (!ex) return;
+      clearError();
+      ensureAudio();
+      canvas.focus();
+      canvas.setPointerCapture && canvas.setPointerCapture(ev.pointerId);
+      pointerActive = true;
+      const [x, y] = canvasPoint(ev);
+      const needRun = ex.rf_app_editor_mouse_down(x, y);
+      canvas.classList.toggle('dragging', ex.rf_app_editor_drag_active() === 1);
+      if (needRun) ensureRunning();
+      renderEditor();
+      ev.preventDefault();
+    });
+    canvas.addEventListener('pointermove', ev => {
+      if (!ex) return;
+      const [x, y] = canvasPoint(ev);
+      if (pointerActive || ex.rf_app_editor_drag_active() === 1) {
+        ex.rf_app_editor_mouse_move(x, y);
+        renderEditor();
+      } else {
+        // 非按下状态也同步舞台鼠标位置（无重绘）
+        ex.rf_app_editor_mouse_move(x, y);
+      }
+    });
+    const finishPointer = ev => {
+      if (!ex || !pointerActive) return;
+      pointerActive = false;
+      const [x, y] = canvasPoint(ev);
+      ex.rf_app_editor_mouse_up(x, y);
+      canvas.classList.remove('dragging');
+      renderEditor();
+    };
+    canvas.addEventListener('pointerup', finishPointer);
+    canvas.addEventListener('pointercancel', finishPointer);
+    canvas.addEventListener('wheel', ev => {
+      if (!ex) return;
+      const [x, y] = canvasPoint(ev);
+      if (ex.rf_app_editor_wheel_at) {
+        ex.rf_app_editor_wheel_at(x, y, ev.deltaY);
+      } else {
+        ex.rf_app_editor_wheel(ev.deltaY);
+      }
+      renderEditor();
+      ev.preventDefault();
+    }, { passive: false });
+    canvas.addEventListener('contextmenu', ev => ev.preventDefault());
+
+    window.addEventListener('keydown', ev => {
+      if (!ex) return;
+      ensureAudio();
+      const tag = (ev.target && ev.target.tagName) || '';
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+      const charCode = ev.key && ev.key.length === 1 ? ev.key.charCodeAt(0) : 0;
+      const keyCode = ev.keyCode || 0;
+      ex.rf_app_key_down(charCode, keyCode);
+      if (ex.rf_app_thread_count() > 0) ensureRunning();
+      if ([' ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(ev.key)) {
+        ev.preventDefault();
+      }
+    });
+    window.addEventListener('keyup', ev => {
+      if (!ex) return;
+      const charCode = ev.key && ev.key.length === 1 ? ev.key.charCodeAt(0) : 0;
+      const keyCode = ev.keyCode || 0;
+      ex.rf_app_key_up(charCode, keyCode);
+    });
+
+    ['dragenter', 'dragover'].forEach(type => {
+      canvas.addEventListener(type, ev => { ev.preventDefault(); canvas.classList.add('dragging'); });
+    });
+    ['dragleave', 'dragend'].forEach(type => {
+      canvas.addEventListener(type, ev => { ev.preventDefault(); canvas.classList.remove('dragging'); });
+    });
+    canvas.addEventListener('drop', ev => {
+      ev.preventDefault();
+      canvas.classList.remove('dragging');
+      const f = ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
+      if (f) openFile(f);
+    });
+  }
+
+  (async () => {
+    try {
+      if (location.protocol === 'file:') {
+        throw new Error('Cannot fetch scratch.wasm from file://. Run "node tools/serve.mjs 8123" in the repository root, then open http://127.0.0.1:8123/web/editor.html');
+      }
+      const resp = await fetch('scratch.wasm', { cache: 'no-store' });
+      if (!resp.ok) throw new Error('HTTP ' + resp.status + ': failed to load scratch.wasm');
+      const bytes = await resp.arrayBuffer();
+      wasmSize = bytes.byteLength;
+      const { instance } = await WebAssembly.instantiate(bytes, {});
+      ex = instance.exports;
+      if (!ex.rf_app_editor_init || !ex.rf_app_editor_render) {
+        throw new Error('scratch.wasm is missing rf_app_editor_* exports; rebuild the wasm');
+      }
+      ex.rf_app_editor_init();
+      bindEvents();
+      $('wasmInfo').textContent = 'scratch.wasm ' + (wasmSize / 1024).toFixed(1) + ' KB · Editor';
+      requestAnimationFrame(loop);
+
+      const params = new URLSearchParams(location.search);
+      const proj = params.get('project');
+      if (proj) {
+        const name = decodeURIComponent(proj.split('/').pop() || proj);
+        await loadUrl(proj, name);
+      } else {
+        await newProject();
+      }
+      renderEditor();
+    } catch (e) {
+      showError('Load failed: ' + (e && e.message ? e.message : e));
+      $('statusText').textContent = String(e && e.stack ? e.stack : e);
+      $('wasmInfo').textContent = 'Load failed';
+    }
+  })();
+})();
+</script>
+</body>
+</html>

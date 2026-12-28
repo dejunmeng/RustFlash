@@ -1,0 +1,13 @@
+[package]
+name = "rustflash-scratch"
+version = "0.1.0"
+edition = "2021"
+description = "Rust port of Legacy/Scratch/Scratch2 (Scratch 2.0 runtime, blocks, interpreter, primitives, project I/O)"
+
+[dependencies]
+miniz_oxide = "0.8"
+jpeg-decoder = { version = "0.3", default-features = false }
+
+[lib]
+name = "rustflash_scratch"
+crate-type = ["rlib", "cdylib"]
