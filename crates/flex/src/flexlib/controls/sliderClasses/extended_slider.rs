@@ -25,6 +25,10 @@ pub struct ExtendedSlider {
     /// 拖动期间锁定滑块区域（Legacy `lockRegionsWhileDragging`）。
     pub lock_regions_while_dragging: bool,
     pub locked: bool,
+    /// 拖动时指针相对 thumb 中心的偏移（按下点不在 thumb 中心时避免跳动）。
+    pub drag_anchor: Px,
+    /// `liveDragging = false` 时的待提交值（抬起才写入）。
+    pub pending_value: Option<Px>,
 }
 
 impl ExtendedSlider {
@@ -45,6 +49,8 @@ impl ExtendedSlider {
             class,
             lock_regions_while_dragging: false,
             locked: false,
+            drag_anchor: 0.0,
+            pending_value: None,
         }
     }
     pub fn horizontal() -> Self {
@@ -132,6 +138,43 @@ impl ExtendedSlider {
         self.dragging = false;
         self.locked = false;
     }
+    /// thumb 命中的局部矩形（本地坐标）。
+    pub fn hit_thumb(&self, x: Px, y: Px, w: Px, h: Px) -> bool {
+        let (tx, ty) = self.thumb_pos(w, h);
+        let (tw, th) = self.thumb_size;
+        x >= tx && x < tx + tw && y >= ty && y < ty + th
+    }
+    /// 本地坐标 → 数值（含拖动时的 grab 偏移）。
+    fn pointer_to_value(&self, x: Px, y: Px, w: Px, h: Px) -> Px {
+        let tl = self.track_len(w, h);
+        let raw = match self.kind {
+            SliderKind::Horizontal => x - self.drag_anchor - self.thumb_size.0 * 0.5,
+            SliderKind::Vertical => y - self.drag_anchor - self.thumb_size.1 * 0.5,
+        };
+        self.base.position_to_value(raw, tl)
+    }
+    /// 按当前指针位置更新值；`live_dragging = false` 时缓存到抬起时生效。
+    fn update_value_from_pointer(&mut self, x: Px, y: Px, w: Px, h: Px) -> bool {
+        let nv = self.pointer_to_value(x, y, w, h);
+        if self.base.live_dragging {
+            self.base.set_value(nv)
+        } else {
+            self.pending_value = Some(nv);
+            false
+        }
+    }
+    fn mark_dirty(&self, id: NodeId, ctx: &mut BuildCtx) {
+        ctx.tree
+            .node_mut(id)
+            .dirty
+            .insert(crate::core::DirtyFlags::DISPLAY_LIST);
+        if let Some(t) = self.thumb_node {
+            ctx.tree
+                .node_mut(t)
+                .dirty
+                .insert(crate::core::DirtyFlags::DISPLAY_LIST);
+        }
+    }
     pub fn begin_drag(&mut self) {
         self.dragging = true;
         self.locked = self.lock_regions_while_dragging;
@@ -184,12 +227,75 @@ impl ExtendedSlider {
         n.actual = Size::new(w, h);
     }
     pub fn handle_event(&mut self, id: NodeId, ctx: &mut BuildCtx, ev: &Event) {
-        if ev.kind == EventKind::Click {
-            // 无坐标事件：按 range 的 10% 步进推进（真实点击坐标由 click_at_local/drag_to_local 提供）
-            let stepv = (self.base.range() * 0.1).max(1.0);
-            self.base.step(stepv);
-            self.clicks += 1;
-            ctx.tree.node_mut(id).dirty.insert(crate::core::DirtyFlags::ALL);
+        if !self.base.enabled {
+            return;
+        }
+        let (w, h) = {
+            let n = ctx.tree.node(id);
+            (n.actual.w, n.actual.h)
+        };
+        match ev.kind {
+            EventKind::MouseDown => {
+                if self.hit_thumb(ev.local_x, ev.local_y, w, h) {
+                    let (cx, cy) = match self.kind {
+                        SliderKind::Horizontal => {
+                            let (px, _) = self.thumb_pos(w, h);
+                            (px + self.thumb_size.0 * 0.5, 0.0)
+                        }
+                        SliderKind::Vertical => {
+                            let (_, py) = self.thumb_pos(w, h);
+                            (0.0, py + self.thumb_size.1 * 0.5)
+                        }
+                    };
+                    self.drag_anchor = match self.kind {
+                        SliderKind::Horizontal => ev.local_x - cx,
+                        SliderKind::Vertical => ev.local_y - cy,
+                    };
+                    self.pending_value = None;
+                    self.begin_drag();
+                    self.clicks += 1;
+                } else if self.base.allow_track_click {
+                    // 点轨道：thumb 跳到指针位置并继续拖动。
+                    self.drag_anchor = 0.0;
+                    self.pending_value = None;
+                    self.begin_drag();
+                    self.clicks += 1;
+                    self.update_value_from_pointer(ev.local_x, ev.local_y, w, h);
+                }
+                self.mark_dirty(id, ctx);
+            }
+            EventKind::MouseMove => {
+                if self.dragging {
+                    let changed = self.update_value_from_pointer(ev.local_x, ev.local_y, w, h);
+                    if changed || self.base.live_dragging {
+                        self.mark_dirty(id, ctx);
+                    }
+                }
+            }
+            EventKind::MouseUp => {
+                if self.dragging {
+                    if let Some(v) = self.pending_value.take() {
+                        self.base.set_value(v);
+                    }
+                    self.drags += 1;
+                    self.release();
+                    self.mark_dirty(id, ctx);
+                }
+            }
+            EventKind::Click => {
+                // 裸 Click（宿主未派发 MouseDown）：按指针位置跳转（trackClick）。
+                if self.base.allow_track_click && !self.dragging {
+                    self.drag_anchor = 0.0;
+                    if self.update_value_from_pointer(ev.local_x, ev.local_y, w, h) {
+                        self.clicks += 1;
+                    }
+                    if let Some(v) = self.pending_value.take() {
+                        self.base.set_value(v);
+                    }
+                    self.mark_dirty(id, ctx);
+                }
+            }
+            _ => {}
         }
     }
 }
@@ -209,6 +315,9 @@ impl Component for ExtendedSlider {
     }
     fn on_event(&mut self, id: NodeId, ctx: &mut BuildCtx, ev: &Event) {
         self.handle_event(id, ctx, ev);
+    }
+    fn wants_pointer_events(&self) -> bool {
+        true
     }
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         Some(self)

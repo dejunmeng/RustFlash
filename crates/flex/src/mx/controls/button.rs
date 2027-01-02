@@ -76,6 +76,9 @@ impl Component for Button {
             _ => {}
         }
     }
+    fn wants_pointer_events(&self) -> bool {
+        true
+    }
     fn action(&self) -> Option<&str> {
         self.action.as_deref()
     }

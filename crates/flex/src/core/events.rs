@@ -9,6 +9,7 @@ pub enum EventKind {
     Click,
     DoubleClick,
     MouseDown,
+    MouseMove,
     MouseUp,
     MouseOver,
     MouseOut,

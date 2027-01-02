@@ -76,6 +76,9 @@ impl Component for VSlider {
     fn on_event(&mut self, id: NodeId, ctx: &mut BuildCtx, ev: &Event) {
         self.inner.handle_event(id, ctx, ev);
     }
+    fn wants_pointer_events(&self) -> bool {
+        true
+    }
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         Some(self)
     }

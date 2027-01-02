@@ -2806,12 +2806,11 @@ where
             }
             cur = self.root.tree.node(id).parent;
         }
-        let is_button = self
+        let wants_pointer = self
             .root
             .component(hit)
-            .and_then(|component| component.as_any())
-            .is_some_and(|any| any.is::<Button>());
-        if !is_button {
+            .is_some_and(|component| component.wants_pointer_events());
+        if !wants_pointer {
             // Preserve the existing click/drag semantics for other controls.
             return false;
         }
@@ -2826,6 +2825,7 @@ where
             ctrl,
         ));
         self.root.flush_events();
+        self.root.validate();
         self.request_full_repaint();
         true
     }
@@ -2857,6 +2857,25 @@ where
                 return true;
             }
             return false;
+        }
+        // 按住期间（按下命中需要指针事件的组件）：把 MouseMove 送给按下时的目标。
+        if let Some(id) = self.pressed_node {
+            if self.root.tree.is_alive(id) {
+                let rect = self.root.tree.local_rect(id);
+                self.root.dispatch(Event::with_pointer_modifiers(
+                    EventKind::MouseMove,
+                    id,
+                    x - rect.x,
+                    y - rect.y,
+                    shift,
+                    ctrl,
+                ));
+                self.root.flush_events();
+                self.root.validate();
+                self.request_full_repaint();
+                return true;
+            }
+            self.pressed_node = None;
         }
         self.pointer_hover_move(x, y)
     }
@@ -2968,6 +2987,7 @@ where
                 ctrl,
             ));
             self.root.flush_events();
+            self.root.validate();
             self.request_full_repaint();
         }
         if let Some(drag) = self.active_drag.take() {
@@ -2988,6 +3008,7 @@ where
             return true;
         }
         let hit = self.root.pointer_up_with_modifiers(x, y, shift, ctrl);
+        self.root.validate();
         let focus_changed = match hit {
             Some(h) => self.note_pointer_focus(h, x, y),
             None => {
@@ -4295,5 +4316,57 @@ mod tests {
         program.send(M::IncA);
         assert_eq!(program.root().tree.node(a_node).text, "2");
         assert_eq!(b_polls.get(), baseline + 2);
+    }
+
+    #[test]
+    fn custom_hslider_drag_updates_value_through_program_pointer_events() {
+        struct State;
+        enum Msg {}
+        fn update(_: &mut State, _: Msg) {}
+        fn view(_: &State) -> Element<Msg> {
+            let mut base = crate::flexlib::baseClasses::SliderBase::new(0.0, 100.0, 50.0);
+            base.snap_interval = 1.0;
+            let mut c = crate::flexlib::HSlider::new();
+            c.inner.base = base;
+            custom(c)
+                .key("slider")
+                .width(Length::Fixed(200.0))
+                .height(Length::Fixed(28.0))
+                .position(16.0, 16.0)
+        }
+        let mut p = Program::new_sized(300.0, 100.0, State, update, view);
+        let id = p.node_by_key("slider").unwrap();
+        let r = p.root().tree.local_rect(id);
+        let value_of = |p: &Program<State, Msg>| -> f32 {
+            p.root()
+                .component(id)
+                .and_then(|c| c.as_any())
+                .and_then(|a| a.downcast_ref::<crate::flexlib::HSlider>())
+                .unwrap()
+                .value()
+        };
+        assert!((value_of(&p) - 50.0).abs() < 0.01);
+        // 按下 thumb（value=50 → thumb 中心 x = 6 + 0.5 * (200-12) = 100）
+        assert!(p.pointer_down(r.x + 100.0, r.y + 14.0));
+        // 向右拖到轨道末端 x=194（raw=188）→ value = 100
+        assert!(p.pointer_move(r.x + 194.0, r.y + 14.0));
+        assert!((value_of(&p) - 100.0).abs() < 0.01, "value={}", value_of(&p));
+        // 拖回中部 x=53（raw=47）→ value ≈ 25
+        assert!(p.pointer_move(r.x + 53.0, r.y + 14.0));
+        assert!((value_of(&p) - 25.0).abs() < 1.0, "value={}", value_of(&p));
+        let thumb = p.root().tree.node(id).children[0];
+        assert!((p.root().tree.node(thumb).pos.0 - 47.0).abs() < 1.0);
+        // 抬起后拖动结束，值不回弹
+        assert!(p.pointer_up(r.x + 53.0, r.y + 14.0));
+        assert!((value_of(&p) - 25.0).abs() < 1.0);
+        let dragging = p
+            .root()
+            .component(id)
+            .and_then(|c| c.as_any())
+            .and_then(|a| a.downcast_ref::<crate::flexlib::HSlider>())
+            .unwrap()
+            .inner
+            .dragging;
+        assert!(!dragging);
     }
 }

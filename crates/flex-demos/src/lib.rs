@@ -3851,7 +3851,7 @@ mod simsun_page_tests {
     use super::*;
     use rustflash_flex::typed_ui::Runtime;
 
-    const SONGTI_SWF: &[u8] = include_bytes!("../../../web/fonts/宋体.swf");
+    const SONGTI_SWF: &[u8] = include_bytes!("../../../assets/fonts/宋体.swf");
 
     fn dark_pixels(rt: &Runtime<SamplesState, Message>) -> usize {
         rt.rgba()

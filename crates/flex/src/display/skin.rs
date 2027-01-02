@@ -3834,7 +3834,7 @@ mod pixel_golden_tests {
     fn complex_header_labels_have_article_positions_and_visible_glyphs() {
         let _ = rustflash_render::fonts::register_font_swf(
             "宋体",
-            include_bytes!("../../../../web/fonts/宋体.swf"),
+            include_bytes!("../../../../assets/fonts/宋体.swf"),
         );
         let mut tree = Tree::new();
         let id = tree.add_node("flexlib.controls.DataGridColumn");

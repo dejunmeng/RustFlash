@@ -373,7 +373,7 @@ mod tests {
     use crate::textedit::EditState;
     use std::collections::HashMap;
 
-    const SIMSUN_SWF: &[u8] = include_bytes!("../../../web/fonts/宋体.swf");
+    const SIMSUN_SWF: &[u8] = include_bytes!("../../../assets/fonts/宋体.swf");
 
     fn edit_def(font_class: &str) -> EditTextDef {
         EditTextDef {
@@ -500,8 +500,8 @@ mod glyph_bbox_tests {
     use crate::textedit::EditState;
     use std::collections::HashMap;
 
-    const SONGTI_SWF: &[u8] = include_bytes!("../../../web/fonts/宋体.swf");
-    const FANGSONG_SWF: &[u8] = include_bytes!("../../../web/fonts/华文仿宋.swf");
+    const SONGTI_SWF: &[u8] = include_bytes!("../../../assets/fonts/宋体.swf");
+    const FANGSONG_SWF: &[u8] = include_bytes!("../../../assets/fonts/华文仿宋.swf");
 
     fn wen_edges(font_class: &str) {
         let d = EditTextDef {

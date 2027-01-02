@@ -574,8 +574,8 @@ mod simsun_raster_tests {
     use super::*;
     use crate::core::{Color, UiRoot};
 
-    const SONGTI_SWF: &[u8] = include_bytes!("../../../../web/fonts/宋体.swf");
-    const FANGSONG_SWF: &[u8] = include_bytes!("../../../../web/fonts/华文仿宋.swf");
+    const SONGTI_SWF: &[u8] = include_bytes!("../../../../assets/fonts/宋体.swf");
+    const FANGSONG_SWF: &[u8] = include_bytes!("../../../../assets/fonts/华文仿宋.swf");
 
     fn paint_text(text: &str) -> Vec<u8> {
         let mut root = UiRoot::new(400.0, 60.0);

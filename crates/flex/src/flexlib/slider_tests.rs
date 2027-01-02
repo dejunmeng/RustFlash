@@ -134,12 +134,13 @@ fn click_and_drag_update_value() {
         // 反向拖动 -94px → 50
         let v3 = c.drag_by(-94.0, 200.0, 20.0);
         assert!((v3 - 50.0).abs() < 0.01, "v3={v3}");
+        c.release();
         // tick 累计
         assert!(c.tick(16));
         assert_eq!(c.inner.tick_ms, 16);
         assert!(!c.tick(0));
     }
-    // 通过事件系统点击 slider 自身触发 on_event（无坐标时按 10% 步进）
+    // 通过事件系统点击 slider 自身：按指针位置跳转（trackClick）
     root.tree.node_mut(id).dirty.insert(DirtyFlags::ALL);
     root.validate();
     let before = {
@@ -150,7 +151,8 @@ fn click_and_drag_update_value() {
             .unwrap();
         c.value()
     };
-    let hit = root.pointer_up(10.0, 10.0);
+    // track_len = 188，x=180 → raw=174 → value ≈ 92.55
+    let hit = root.pointer_up(180.0, 10.0);
     assert_eq!(hit, Some(id));
     let after = {
         let c = root
@@ -161,6 +163,66 @@ fn click_and_drag_update_value() {
         c.value()
     };
     assert!(after > before, "before={before} after={after}");
+    assert!((after - 92.553).abs() < 0.5, "after={after}");
+}
+
+#[test]
+fn drag_events_move_thumb_and_value() {
+    use crate::core::{Event, EventKind};
+    let (mut root, app) = app_root(400.0, 200.0);
+    let id = root.mount(Some(Box::new(HSlider::new())), Some(app));
+    root.tree.node_mut(id).explicit = Size::new(200.0, 20.0);
+    root.tree.node_mut(id).dirty.insert(DirtyFlags::ALL);
+    root.validate();
+    let thumb = root.tree.node(id).children[0];
+
+    // 按下 thumb 中心（value=0 → thumb 中心 x=6）
+    root.dispatch(Event::with_pointer(EventKind::MouseDown, id, 6.0, 10.0));
+    root.flush_events();
+    root.validate();
+    // 拖到 x=100 → raw=94 → value ≈ 50
+    root.dispatch(Event::with_pointer(EventKind::MouseMove, id, 100.0, 10.0));
+    root.flush_events();
+    root.validate();
+    {
+        let c = root
+            .component(id)
+            .and_then(|c| c.as_any())
+            .and_then(|a| a.downcast_ref::<HSlider>())
+            .unwrap();
+        assert!((c.value() - 50.0).abs() < 0.5, "value={}", c.value());
+        assert!(c.inner.dragging);
+    }
+    assert_eq!(root.tree.node(thumb).pos, (94.0, 1.0));
+
+    // 抬起：结束拖动，值保持
+    root.dispatch(Event::with_pointer(EventKind::MouseUp, id, 100.0, 10.0));
+    root.flush_events();
+    root.validate();
+    {
+        let c = root
+            .component(id)
+            .and_then(|c| c.as_any())
+            .and_then(|a| a.downcast_ref::<HSlider>())
+            .unwrap();
+        assert!(!c.inner.dragging);
+        assert!((c.value() - 50.0).abs() < 0.5, "value={}", c.value());
+    }
+
+    // 点击轨道（非 thumb）：直接跳到对应位置并保持拖动（allow_track_click）
+    // 轨道终点 x = 6 + (200 - 12) = 194 → value = 100
+    root.dispatch(Event::with_pointer(EventKind::MouseDown, id, 194.0, 10.0));
+    root.flush_events();
+    root.validate();
+    {
+        let c = root
+            .component(id)
+            .and_then(|c| c.as_any())
+            .and_then(|a| a.downcast_ref::<HSlider>())
+            .unwrap();
+        assert!(c.value() > 99.0, "value={}", c.value());
+        assert!(c.inner.dragging);
+    }
 }
 
 #[test]

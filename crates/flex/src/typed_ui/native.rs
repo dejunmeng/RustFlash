@@ -231,7 +231,7 @@ const BI_RGB: u32 = 0;
 
 // Embedded external font SWF so native Flex apps are self-contained and can
 // render Chinese labels through rustflash-render's vector font registry.
-const SONGTI_FONT_SWF: &[u8] = include_bytes!("../../../../web/fonts/宋体.swf");
+const SONGTI_FONT_SWF: &[u8] = include_bytes!("../../../../assets/fonts/宋体.swf");
 
 /// 类型擦除后的应用宿主：窗口过程只依赖这一组操作。
 trait AppHost {

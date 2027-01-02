@@ -61,6 +61,14 @@ pub trait Component {
             None
         }
     }
+    /// 是否需要宿主（typed_ui）把指针按下/移动/抬起路由到本组件。
+    ///
+    /// 默认 `false`：指针交互走声明式 handler（`on_press` / `on_drag_at` 等）。
+    /// 覆盖为 `true` 的组件（Button、Slider 等）会在按下时收到 `MouseDown`，
+    /// 按住期间收到带本地坐标的 `MouseMove`，抬起时收到 `MouseUp` 与 `Click`。
+    fn wants_pointer_events(&self) -> bool {
+        false
+    }
     /// 可选动作名：Click 事件处理完成后由 UiRoot 调用 `run_action`（如 MXML click=）。
     fn action(&self) -> Option<&str> {
         None

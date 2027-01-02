@@ -402,11 +402,21 @@ impl Component for Slider {
                     let v = self.value_from_local(ev.local_x, ev.local_y, w, h);
                     self.set_value_from_user(v);
                 }
+                ctx.tree.node_mut(id).dirty.insert(crate::core::DirtyFlags::DISPLAY_LIST);
+            }
+            EventKind::MouseMove => {
+                if self.dragging && self.live_dragging {
+                    let v = self.value_from_local(ev.local_x, ev.local_y, w, h);
+                    if self.set_value_from_user(v) {
+                        ctx.tree.node_mut(id).dirty.insert(crate::core::DirtyFlags::DISPLAY_LIST);
+                    }
+                }
             }
             EventKind::MouseUp => {
                 if self.dragging {
                     self.dragging = false;
                     self.thumb_releases += 1;
+                    ctx.tree.node_mut(id).dirty.insert(crate::core::DirtyFlags::DISPLAY_LIST);
                 }
             }
             EventKind::Click => {
@@ -431,6 +441,9 @@ impl Component for Slider {
             }
             _ => {}
         }
+    }
+    fn wants_pointer_events(&self) -> bool {
+        true
     }
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         Some(self)
