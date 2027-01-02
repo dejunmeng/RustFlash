@@ -19,9 +19,35 @@ It runs both as a browser WebAssembly application (no `wasm-bindgen`, just a sma
 - **No `wasm-bindgen` dependency.** The browser front end talks to Rust through a compact `rf_*` C ABI, so WASM builds stay lean and can be embedded for offline `file://` use.
 - **Dual CPU/GPU rendering.** Canvas2D CPU rasterization with dirty-rectangle updates, WebGL2 scene rendering, and a native Windows D3D11 renderer (with CPU fallback).
 - **Flex/MX built in Rust, not emulated.** Rust-native `mx.*`, `spark.*`, Flexlib, Tweener, and a typed declarative UI API (`typed_ui`) — no ActionScript runtime required to lay out and paint components.
-- **A real MXML toolchain.** Shared component catalog, `rust-mxmlc` source generator (`MXML → IR → typed_ui`), fine-grained no-diff updates, web visual designer, VS Code extension, project API server, and `node templates/new-rustflash-app.mjs` app scaffolding.
+- **A real MXML toolchain.** Shared component catalog, `rust-mxmlc` source generator (`MXML → IR → typed_ui`), fine-grained no-diff updates, web visual designer, project API server, and `node templates/new-rustflash-app.mjs` app scaffolding.
+- **VS Code MXML visual designer included.** Drag-and-drop 50 FlexLib/MX components, nested containers, property inspector, MXML and generated Rust tabs, bidirectional `.mxml`/text-editor sync, and one-click Rust code sync — bundled in [`extensions/vscode-flexui`](extensions/vscode-flexui/README.md).
 - **Scratch 2.0 in the browser.** Rust/WASM stage player and block-based script editor with `.sb`/`.sb2` project I/O.
 - **Broad Flash compatibility work.** Blend modes, display filters, EditText/IME, external SWF fonts, PCM/MP3/streaming audio, loaders, image codecs, and AVM2/ABC modules.
+
+## VS Code FlexUI / MXML Designer (included)
+
+The repository ships a complete VS Code extension in [`extensions/vscode-flexui`](extensions/vscode-flexui/README.md), not just a web demo:
+
+- Opens `.mxml` files in a visual designer by default (WinForms-like designer surface).
+- Toolbox with 50 FlexLib + MX components, collapsible groups, drag/drop, nested container layouts, and an indented document outline tree.
+- Selection handles, property inspector, generated **MXML** tab, and generated **Rust** tab (`rust-mxmlc` typed_ui skeleton with Copy Rust).
+- Bidirectional sync: visual edits update the backing `.mxml` document; manual text edits update the visual designer.
+- Commands: **RustFlash: Open in FlexUI Visual Designer** and **RustFlash: Open MXML as Text**, available from Explorer context menu, editor title menu, and Command Palette.
+- SyncCode action writes the generated typed_ui Rust `.rs` file beside the `.mxml` file.
+
+Try it locally:
+
+```bash
+# Launch VS Code with the bundled extension
+code --extensionDevelopmentPath=extensions/vscode-flexui
+
+# Open extensions/vscode-flexui/test/Demo.mxml in the Extension Development Host
+# Run extension tests
+node --test extensions/vscode-flexui/test/*.test.js
+
+# Rebuild embedded designer media after editing web/flex_designer.html
+node extensions/vscode-flexui/scripts/build-media.mjs
+```
 
 ## Preview
 

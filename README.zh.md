@@ -19,9 +19,35 @@ RustFlash 是 Flash 生态的 clean-room Rust 重写项目。它**不是**对 Ad
 - **不依赖 `wasm-bindgen`。** 浏览器前端通过精简的 `rf_*` C ABI 与 Rust 通信，WASM 产物更轻量，也可离线内嵌到 `file://` 页面中运行。
 - **CPU/GPU 双渲染路径。** Canvas2D CPU 光栅化与脏矩形局部刷新、WebGL2 场景渲染，以及 Windows 原生 Direct3D 11 渲染器（不可用时自动回退 CPU）。
 - **Flex/MX 不是模拟出来的。** `mx.*`、`spark.*`、Flexlib、Tweener 和类型化声明式 UI API（`typed_ui`）均由 Rust 原生实现，无需 ActionScript 运行时即可布局与绘制组件。
-- **完整的 MXML 工具链。** 共享组件目录、`rust-mxmlc` 源码生成器（`MXML → IR → typed_ui`）、细粒度 no-diff 更新、网页可视化设计器、VS Code 扩展、项目 API 服务器，以及 `node templates/new-rustflash-app.mjs` 项目脚手架。
+- **完整的 MXML 工具链。** 共享组件目录、`rust-mxmlc` 源码生成器（`MXML → IR → typed_ui`）、细粒度 no-diff 更新、网页可视化设计器、项目 API 服务器，以及 `node templates/new-rustflash-app.mjs` 项目脚手架。
+- **内置 VS Code MXML 可视化设计器。** 支持 50 个 FlexLib/MX 组件工具箱、拖拽布局、嵌套容器、属性面板、MXML/生成 Rust 双标签页、`.mxml` 文本双向同步与一键同步 Rust 代码，扩展位于 [`extensions/vscode-flexui`](extensions/vscode-flexui/README.md)。
 - **浏览器中的 Scratch 2.0。** Rust/WASM stage 播放器和积木式脚本编辑器，支持 `.sb`/`.sb2` 项目读写。
 - **覆盖面广的 Flash 兼容实现。** 混合模式、显示滤镜、EditText/IME、外部 SWF 字体、PCM/MP3/流式音频、Loader、图片编解码和 AVM2/ABC 模块。
+
+## VS Code FlexUI / MXML 设计器（已内置）
+
+仓库内置了一个完整的 VS Code 扩展 [`extensions/vscode-flexui`](extensions/vscode-flexui/README.md)，而不只是网页版演示：
+
+- 默认使用可视化设计器打开 `.mxml` 文件，提供类似 WinForms 的设计画布。
+- 内置 50 个 FlexLib + MX 组件工具箱，支持分组折叠、拖拽添加、嵌套容器布局和文档大纲树。
+- 支持选中控制点、属性面板、生成的 **MXML** 标签页，以及由 `rust-mxmlc` 生成的 **Rust** typed_ui 骨架（可一键复制 Rust）。
+- 双向同步：可视化修改会更新底层 `.mxml` 文档，手动编辑文本也会同步回设计器。
+- 提供命令 **RustFlash: Open in FlexUI Visual Designer** 和 **RustFlash: Open MXML as Text**，可从资源管理器右键菜单、编辑器标题栏菜单和命令面板调用。
+- SyncCode 操作会在 `.mxml` 同目录生成对应的 typed_ui Rust `.rs` 文件。
+
+本地体验：
+
+```bash
+# 以扩展开发模式启动 VS Code
+code --extensionDevelopmentPath=extensions/vscode-flexui
+
+# 在 Extension Development Host 中打开 extensions/vscode-flexui/test/Demo.mxml
+# 运行扩展测试
+node --test extensions/vscode-flexui/test/*.test.js
+
+# 修改 web/flex_designer.html 后重新生成扩展内嵌设计器资源
+node extensions/vscode-flexui/scripts/build-media.mjs
+```
 
 ## 预览
 
