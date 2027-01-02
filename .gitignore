@@ -193,11 +193,3 @@ clangd/
 .DS_Store
 Thumbs.db
 desktop.ini
-
-# ---------------------------------------------------------------------------
-# Local FlexUI Designer SQLite project database
-# ---------------------------------------------------------------------------
-/server/data/
-*.sqlite
-*.sqlite-wal
-*.sqlite-shm

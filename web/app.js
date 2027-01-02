@@ -3,7 +3,7 @@
   'use strict';
 
   const SAMPLES = [
-    ['c_speedy.swf', 'c_speedy — 高速动画 30fps'],
+    ['c_speedy.swf', 'c_speedy — fast animation 30fps'],
   ];
   const $ = (id) => document.getElementById(id);
   // Visible build marker so a stale cached app.js is immediately obvious.
@@ -12,8 +12,8 @@
     const el = $('buildTag');
     if (el) {
       const num = Number(raw);
-      el.textContent = raw ? '· build ' + (raw.length >= 12 && isFinite(num) ? new Date(num).toLocaleTimeString() : raw) : '· build (未标注)';
-      el.title = 'RustFlash 资源版本: ' + (raw || '未知');
+      el.textContent = raw ? '· build ' + (raw.length >= 12 && isFinite(num) ? new Date(num).toLocaleTimeString() : raw) : '· build (unlabeled)';
+      el.title = 'RustFlash asset build: ' + (raw || 'unknown');
     }
     console.log('[RustFlash] build', raw || '(none)');
   })();
@@ -98,16 +98,16 @@
     try {
       if (!buf) {
         const emb = window.RUSTFLASH_EMBED && window.RUSTFLASH_EMBED.wasm;
-        if (!emb) throw new Error('未找到 embed.js 或 rustflash.wasm');
+        if (!emb) throw new Error('No embed.js or rustflash.wasm found');
         buf = b64ToBytes(emb).buffer;
       }
       const { instance } = await WebAssembly.instantiate(buf, {});
       ex = instance.exports;
       if (ex.rf_set_gpu_mode) ex.rf_set_gpu_mode(gpuEnabled ? 1 : 0);
-      $('stateInfo').textContent = 'WASM 就绪';
+      $('stateInfo').textContent = 'WASM ready';
     } catch (e) {
-      showToast('无法加载 WASM 模块：' + (e && e.message ? e.message : e), true);
-      $('stateInfo').textContent = 'WASM 加载失败';
+      showToast('Failed to load WASM module: ' + (e && e.message ? e.message : e), true);
+      $('stateInfo').textContent = 'WASM load failed';
       $('stateInfo').classList.add('err');
       return;
     }
@@ -122,17 +122,17 @@
 
   // ---------- External font resources (SWF DefineFont2/3) ----------
   // Device fonts requested by EditText are resolved by name. A registered
-  // external font resource whose file stem (e.g. 华文仿宋) or internal font
-  // name (e.g. STFangsong) matches the requested font takes precedence over
-  // the built-in Latin outline fonts. Fonts can be added with the “字体资源…”
-  // button, `window.RustFlash.registerFont/loadFontUrl`, or automatically by
-  // looking for same-named `<name>.swf` resources under fonts/, samples/ or
-  // next to index.html (or via window.RUSTFLASH_FONT_URLS / embedded fonts).
-  // Default Chinese font resource: loaded once at startup from fonts/华文仿宋.swf
-  // (or the embedded copy in embed.js). Its glyphs act as fallback for device
-  // fonts that only provide Latin outlines, so c_Text/c_Text2 EditText fields
-  // can display CJK input without the removed bitmap font.
-  const DEFAULT_CJK_FONT = '华文仿宋';
+  // external font resource whose file stem (e.g. STFangsong) or internal font
+  // name matches the requested font takes precedence over the built-in Latin
+  // outline fonts. Fonts can be added with the Font Resource button,
+  // `window.RustFlash.registerFont/loadFontUrl`, or automatically by looking
+  // for same-named `<name>.swf` resources under fonts/, samples/ or next to
+  // index.html (or via window.RUSTFLASH_FONT_URLS / embedded fonts).
+  // Default CJK font resource: loaded once at startup when available. Its
+  // glyphs act as fallback for device fonts that only provide Latin outlines,
+  // so c_Text/c_Text2 EditText fields can display CJK input without the
+  // removed bitmap font.
+  const DEFAULT_CJK_FONT = '\u534e\u6587\u4eff\u5b8b';
   const triedFontSources = new Set();
   const loadedFontKeys = new Set();
   let autoFontBusy = false, autoFontAgain = false;
@@ -146,7 +146,7 @@
     if (data instanceof ArrayBuffer) return new Uint8Array(data);
     if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
     if (typeof data === 'string') return b64ToBytes(data);
-    throw new Error('不支持的字体数据类型');
+    throw new Error('Unsupported font data type');
   }
 
   function refreshAfterFontChange() {
@@ -156,8 +156,8 @@
   }
 
   function registerFontData(name, bytes) {
-    if (!ex) return { ok: false, error: 'WASM 尚未加载' };
-    if (!bytes || !bytes.length) return { ok: false, error: '字体数据为空' };
+    if (!ex) return { ok: false, error: 'WASM not loaded' };
+    if (!bytes || !bytes.length) return { ok: false, error: 'Font data is empty' };
     const nameBytes = new TextEncoder().encode(String(name || ''));
     const nalloc = Math.max(1, nameBytes.length);
     const nptr = ex.rf_alloc(nalloc);
@@ -165,14 +165,14 @@
     if (!nptr || !dptr) {
       if (nptr) ex.rf_free(nptr, nalloc);
       if (dptr) ex.rf_free(dptr, bytes.length);
-      return { ok: false, error: '内存分配失败' };
+      return { ok: false, error: 'Memory allocation failed' };
     }
     try {
       const m = mem();
       if (nameBytes.length) m.set(nameBytes, nptr);
       m.set(bytes, dptr);
       const count = ex.rf_register_font(nptr, nameBytes.length, dptr, bytes.length);
-      if (count <= 0) return { ok: false, error: wasmError() || 'SWF 中没有可用的字体轮廓' };
+      if (count <= 0) return { ok: false, error: wasmError() || 'No usable font outlines in SWF' };
       loadedFontKeys.add(fontKey(name));
       refreshAfterFontChange();
       return { ok: true, count };
@@ -184,16 +184,16 @@
 
   async function registerFontFile(file) {
     if (!file) return false;
-    if (!/\.swf$/i.test(file.name)) { showToast('字体资源必须是 .swf 文件', true); return false; }
+    if (!/\.swf$/i.test(file.name)) { showToast('Font resource must be a .swf file', true); return false; }
     try {
       const buf = await file.arrayBuffer();
       const stem = file.name.replace(/\.swf$/i, '');
       const res = registerFontData(stem, new Uint8Array(buf));
-      if (!res.ok) { showToast('字体 ' + file.name + ' 加载失败：' + res.error, true); return false; }
-      showToast('已注册字体资源：' + file.name + '（' + res.count + ' 个矢量字体）');
+      if (!res.ok) { showToast('Failed to load font ' + file.name + ': ' + res.error, true); return false; }
+      showToast('Registered font resource: ' + file.name + ' (' + res.count + ' vector fonts)');
       return true;
     } catch (e) {
-      showToast('读取字体 ' + file.name + ' 失败：' + (e && e.message ? e.message : e), true);
+      showToast('Failed to read font ' + file.name + ': ' + (e && e.message ? e.message : e), true);
       return false;
     }
   }
@@ -209,7 +209,7 @@
   function isBuiltinDeviceName(name) {
     const n = String(name || '').trim().toLowerCase();
     return ['times new roman', 'arial', 'helvetica', 'courier', 'courier new', 'consolas',
-      'nsimsun', '_sans', '_serif', '_typewriter', '_ゴシック', '_等幅', '_明朝'].includes(n);
+      'nsimsun', '_sans', '_serif', '_typewriter', '\u30b4\u30b7\u30c3\u30af', '_\u7b49\u5e45', '_\u660e\u671d'].includes(n);
   }
 
   function configuredFontUrl(name) {
@@ -243,7 +243,7 @@
     if (embedded) {
       const r = registerFontData(name, embedded);
       if (r.ok) {
-        if (!opts.quiet) showToast('已自动加载内嵌字体资源：' + name);
+        if (!opts.quiet) showToast('Auto-loaded embedded font resource: ' + name);
         return true;
       }
     }
@@ -257,7 +257,7 @@
         const bytes = new Uint8Array(await res.arrayBuffer());
         const r = registerFontData(name, bytes);
         if (r.ok) {
-          if (!opts.quiet) showToast('已自动加载字体资源：' + name + '.swf');
+          if (!opts.quiet) showToast('Auto-loaded font resource: ' + name + '.swf');
           return true;
         }
       } catch (e) { /* missing resource or file:// fetch blocked */ }
@@ -272,8 +272,8 @@
     const ok = await tryAutoLoadFont(DEFAULT_CJK_FONT, { quiet: true });
     if (ok) {
       const n = ex.rf_font_count ? ex.rf_font_count() : 0;
-      console.log('[RustFlash] 已注册中文默认字体 ' + DEFAULT_CJK_FONT + '（' + n + ' 个矢量字体）');
-      showToast('已注册中文默认字体：' + DEFAULT_CJK_FONT);
+      console.log('[RustFlash] registered default CJK font (' + n + ' vector fonts)');
+      showToast('Registered default CJK font');
     }
     return ok;
   }
@@ -989,19 +989,19 @@ void main() { outColor = vec4(0.0); }`;
     if (!ex) return;
     if (!loaded) return;
     const cur = ex.rf_current_frame();
-    $('frameInfo').textContent = `帧 ${cur + 1}/${frameCount}`;
-    $('movieInfo').textContent = `舞台 ${movieW}×${movieH} twips · 画布 ${canvas.width}×${canvas.height}`;
+    $('frameInfo').textContent = `Frame ${cur + 1}/${frameCount}`;
+    $('movieInfo').textContent = `Stage ${movieW}×${movieH} twips · Canvas ${canvas.width}×${canvas.height}`;
     const timeline = ex.rf_timeline_playing();
-    $('stateInfo').textContent = playing ? (timeline ? '播放中' : '时间轴已停止') : '已暂停';
+    $('stateInfo').textContent = playing ? (timeline ? 'Playing' : 'Timeline stopped') : 'Paused';
     $('stateInfo').classList.toggle('err', false);
-    $('playBtn').textContent = playing ? '⏸ 暂停' : '▶ 播放';
+    $('playBtn').textContent = playing ? '⏸ Pause' : '▶ Play';
   }
 
   function updatePerf(ms) {
     lastRenderMs = ms;
     emaRenderMs = emaRenderMs ? emaRenderMs * 0.8 + ms * 0.2 : ms;
     const mode = (gpuEnabled && gl) ? 'GPU WebGL2' : 'CPU Canvas2D';
-    $('perfInfo').textContent = `渲染 ${ms.toFixed(1)} ms (均值 ${emaRenderMs.toFixed(1)} ms) · ${mode}`;
+    $('perfInfo').textContent = `Render ${ms.toFixed(1)} ms (avg ${emaRenderMs.toFixed(1)} ms) · ${mode}`;
   }
 
   function pollLogs() {
@@ -1040,7 +1040,7 @@ void main() { outColor = vec4(0.0); }`;
   function hintAudioBlocked() {
     if (audioHintShown) return;
     audioHintShown = true;
-    showToast('浏览器阻止了自动播放声音：点击画面任意位置即可开启声音');
+    showToast('Browser blocked autoplay audio: click anywhere on the stage to enable sound');
   }
 
   function disconnectEntry(e) {
@@ -1712,7 +1712,7 @@ void main() { outColor = vec4(0.0); }`;
             stream.blocked = true;
             if (!stream.hintShown) {
               stream.hintShown = true;
-              showToast('浏览器阻止了自动播放声音：点击画面任意位置即可开启声音');
+              showToast('Browser blocked autoplay audio: click anywhere on the stage to enable sound');
             }
           }
         });
@@ -1893,14 +1893,14 @@ void main() { outColor = vec4(0.0); }`;
     if (readOnly) {
       if (Date.now() - enterHintMs > 1500) {
         enterHintMs = Date.now();
-        showToast('该文本框在 SWF 中设为只读（ReadOnly），无法输入或换行；多行编辑请用 _edit_multiline 示例');
+        showToast('This text field is read-only in the SWF, so typing and newlines are disabled; use the _edit_multiline sample for multi-line editing');
       }
       return;
     }
     if (!multi) {
       if (Date.now() - enterHintMs > 1500) {
         enterHintMs = Date.now();
-        showToast('该文本框在 SWF 中设为单行（Multiline=0），回车不会换行；多行编辑请用 _edit_multiline 示例');
+        showToast('This text field is single-line in the SWF (Multiline=0), so Enter will not insert a newline; use the _edit_multiline sample for multi-line editing');
       }
       return;
     }
@@ -2086,9 +2086,9 @@ void main() { outColor = vec4(0.0); }`;
 
   // ---------- Loading SWFs ----------
   function loadBytes(bytes, name) {
-    if (!ex) { showToast('WASM 尚未加载', true); return; }
+    if (!ex) { showToast('WASM not loaded', true); return; }
     const ptr = ex.rf_alloc(bytes.length);
-    if (!ptr) { showToast('内存分配失败', true); return; }
+    if (!ptr) { showToast('Memory allocation failed', true); return; }
     mem().set(bytes, ptr);
     const aa = $('aaCheck').checked ? 1 : 0;
     const mode = Number($('scaleSelect').value);
@@ -2111,8 +2111,8 @@ void main() { outColor = vec4(0.0); }`;
     const dt = performance.now() - t0;
     ex.rf_free(ptr, bytes.length);
     if (rc !== 0) {
-      const msg = wasmError() || `错误码 ${rc}`;
-      showToast(`加载失败：${msg}`, true);
+      const msg = wasmError() || `error code ${rc}`;
+      showToast(`Load failed: ${msg}`, true);
       return;
     }
     avm2Loaded = !!(ex.rf_has_avm2 && ex.rf_has_avm2());
@@ -2151,16 +2151,16 @@ void main() { outColor = vec4(0.0); }`;
     } catch (e) {
       const emb = window.RUSTFLASH_EMBED && window.RUSTFLASH_EMBED.samples && window.RUSTFLASH_EMBED.samples[name];
       if (emb) { loadBytes(b64ToBytes(emb), name); return; }
-      showToast(`加载 ${name} 失败：${e.message}`, true);
+      showToast(`Failed to load ${name}: ${e.message}`, true);
     }
   }
 
   function loadFile(file) {
     if (!file) return;
-    if (!/\.swf$/i.test(file.name)) { showToast('请选择 .swf 文件', true); return; }
+    if (!/\.swf$/i.test(file.name)) { showToast('Please select a .swf file', true); return; }
     const reader = new FileReader();
     reader.onload = () => loadBytes(new Uint8Array(reader.result), file.name);
-    reader.onerror = () => showToast('读取文件失败', true);
+    reader.onerror = () => showToast('Failed to read file', true);
     reader.readAsArrayBuffer(file);
   }
 

@@ -6,7 +6,7 @@ RustFlash FlexUI designer WebAssembly renderer.
 ## Features
 
 - Opens `.mxml` files in a visual designer by default (WinForms-like designer surface).
-- Toolbox with 50 FlexLib + MX components, collapsible toolbox groups, drag/drop,
+- Toolbox with 117 FlexLib + MX components, collapsible toolbox groups, drag/drop,
   nested container layouts (Canvas / VBox / HBox / Panel / Form / Tile / ViewStack /
   FlowBox / WindowShade and more — drop components into containers, with an indented
   document outline tree), selection handles, property panel, generated MXML tab, and generated **Rust** tab

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -12,20 +12,20 @@
 <header class="topbar">
   <div class="brand"><span class="logo">▶</span> RustFlash <small>Rust → WebAssembly · Flash 3/4 Player <span id="buildTag" class="build-tag"></span></small></div>
   <div class="toolbar">
-    <label class="field">示例
-      <select id="sampleSelect"><option value="">— 选择 SWF —</option></select>
+    <label class="field">Sample
+      <select id="sampleSelect"><option value="">— Select SWF —</option></select>
     </label>
-    <button id="openBtn" class="btn" title="打开本地 .swf">打开文件…</button>
+    <button id="openBtn" class="btn" title="Open a local .swf file">Open file…</button>
     <input id="fileInput" type="file" accept=".swf" hidden>
-    <button id="fontBtn" class="btn" title="加载外部字体 SWF 资源（如 华文仿宋.swf）">字体资源…</button>
+    <button id="fontBtn" class="btn" title="Load an external font SWF resource">Fonts…</button>
     <input id="fontInput" type="file" accept=".swf" multiple hidden>
     <span class="sep"></span>
-    <button id="playBtn" class="btn primary" disabled>▶ 播放</button>
-    <button id="stepBtn" class="btn" disabled title="单步前进一帧">⏭ 单步</button>
-    <button id="restartBtn" class="btn" disabled title="回到第 0 帧">↺ 重播</button>
+    <button id="playBtn" class="btn primary" disabled>▶ Play</button>
+    <button id="stepBtn" class="btn" disabled title="Advance one frame">⏭ Step</button>
+    <button id="restartBtn" class="btn" disabled title="Restart from frame 0">↺ Restart</button>
     <span class="sep"></span>
-    <label class="field"><input id="aaCheck" type="checkbox" checked> 抗锯齿</label>
-    <label class="field">缩放
+    <label class="field"><input id="aaCheck" type="checkbox" checked> Antialias</label>
+    <label class="field">Scale
       <select id="scaleSelect">
         <option value="0">Show All</option>
         <option value="1">No Border</option>
@@ -33,8 +33,8 @@
         <option value="3">No Scale (100%)</option>
       </select>
     </label>
-    <button id="seekBack" class="btn icon" disabled title="上一帧">◀</button>
-    <button id="seekFwd" class="btn icon" disabled title="下一帧">▶</button>
+    <button id="seekBack" class="btn icon" disabled title="Previous frame">◀</button>
+    <button id="seekFwd" class="btn icon" disabled title="Next frame">▶</button>
   </div>
 </header>
 
@@ -44,30 +44,30 @@
     <div class="empty" id="emptyHint">
       <div class="empty-card">
         <h2>RustFlash</h2>
-        <p>用 Rust 重写的 Flash 3/4 播放器，编译为 WebAssembly。</p>
-        <p>从上方选择一个示例 SWF，或把 <code>.swf</code> 文件拖到这里。</p>
-        <div class="shortcuts">拖动/滚轮/点击：鼠标与文本编辑 · 空格：播放/暂停 · →：单步 · R：重播</div>
+        <p>A Flash 3/4 player rewritten in Rust and compiled to WebAssembly.</p>
+        <p>Choose a sample SWF above, or drop a <code>.swf</code> file here.</p>
+        <div class="shortcuts">Drag / wheel / click: mouse and text editing · Space: play/pause · →: step · R: restart</div>
       </div>
     </div>
-    <div class="drop-overlay" id="dropOverlay">松开鼠标加载 SWF</div>
+    <div class="drop-overlay" id="dropOverlay">Release to load SWF</div>
   </div>
 </main>
 
 <footer class="statusbar">
   <div class="status-left">
-    <span id="fileInfo" class="pill">未加载</span>
-    <span id="frameInfo" class="pill">帧 -/-</span>
-    <span id="movieInfo" class="pill">舞台 -</span>
-    <span id="perfInfo" class="pill">渲染 - ms</span>
-    <span id="stateInfo" class="pill">空闲</span>
+    <span id="fileInfo" class="pill">Not loaded</span>
+    <span id="frameInfo" class="pill">Frame -/-</span>
+    <span id="movieInfo" class="pill">Stage -</span>
+    <span id="perfInfo" class="pill">Render - ms</span>
+    <span id="stateInfo" class="pill">Idle</span>
   </div>
   <div class="status-right">
-    <button id="logToggle" class="btn small">Trace 日志 <span id="logCount" class="badge">0</span></button>
+    <button id="logToggle" class="btn small">Trace log <span id="logCount" class="badge">0</span></button>
   </div>
 </footer>
 <section class="log-panel" id="logPanel" hidden>
   <pre id="logOutput"></pre>
-  <button id="logClear" class="btn small">清空</button>
+  <button id="logClear" class="btn small">Clear</button>
 </section>
 <div id="toast" class="toast" hidden></div>
 <script>

@@ -89,65 +89,6 @@
     display: flex; flex-direction: column;
     background: var(--panel); border-right: 1px solid var(--border);
   }
-  /* ---------- Project / SQLite file explorer ---------- */
-  .project-section {
-    flex: 0 0 31%; min-height: 190px; max-height: 320px;
-    display: flex; flex-direction: column;
-    background: #f3f5f8; border-bottom: 1px solid var(--border);
-  }
-  body.vscode-mode .project-section { display: none; }
-  .project-bar { display: flex; align-items: center; gap: 4px; padding: 6px 6px 4px; flex-shrink: 0; }
-  .project-bar select {
-    flex: 1; min-width: 0; height: 24px; padding: 2px 5px;
-    font: inherit; font-size: 11px; color: var(--text);
-    background: #fff; border: 1px solid #b9c0ca; border-radius: 3px; outline: none;
-  }
-  .project-bar select:focus { border-color: #2e7bd6; box-shadow: 0 0 0 1px rgba(46,123,214,.22); }
-  .icon-btn {
-    width: 24px; height: 24px; flex-shrink: 0; padding: 0;
-    display: inline-flex; align-items: center; justify-content: center;
-    font: inherit; font-size: 13px; line-height: 1; color: #39424e;
-    background: #f9fafb; border: 1px solid #b6bec9; border-radius: 3px; cursor: pointer;
-  }
-  .icon-btn:hover:not(:disabled) { background: #e9f2fd; border-color: #82afe6; }
-  .icon-btn.danger:hover:not(:disabled) { background: #fde8e8; border-color: #e09a9a; color: #a11717; }
-  .icon-btn:disabled { opacity: .4; cursor: default; }
-  .file-bar { display: flex; gap: 4px; padding: 0 6px 4px; flex-shrink: 0; }
-  .mini-btn {
-    flex: 1; height: 23px; padding: 0 5px;
-    font: inherit; font-size: 11px; color: #25303c;
-    background: #f9fafb; border: 1px solid #b6bec9; border-radius: 3px; cursor: pointer;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  }
-  .mini-btn:hover:not(:disabled) { background: #e9f2fd; border-color: #82afe6; }
-  .mini-btn.danger:hover:not(:disabled) { background: #fde8e8; border-color: #e09a9a; color: #a11717; }
-  .mini-btn:disabled { opacity: .42; cursor: default; }
-  .project-status {
-    padding: 2px 8px 4px; flex-shrink: 0;
-    font-size: 10px; color: #5f6b78;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  }
-  .project-status.error { color: var(--danger); }
-  .file-tree { flex: 1; min-height: 0; overflow: auto; padding: 2px 0 6px; }
-  .file-dir-row, .file-row {
-    display: flex; align-items: center; gap: 5px;
-    height: 22px; padding-right: 7px; cursor: pointer; user-select: none;
-    white-space: nowrap; overflow: hidden; font-size: 11px;
-  }
-  .file-dir-row { color: #3d4854; font-weight: 600; }
-  .file-dir-row:hover, .file-row:hover { background: var(--accent-soft); }
-  .file-caret { width: 10px; flex-shrink: 0; text-align: center; color: #687483; font-size: 10px; }
-  .file-dir-name, .file-name { overflow: hidden; text-overflow: ellipsis; }
-  .file-row { color: #1f2933; }
-  .file-row.active { background: #d9e8ff; box-shadow: inset 2px 0 0 #2e7bd6; font-weight: 600; }
-  .file-badge {
-    width: 16px; height: 15px; flex-shrink: 0; border-radius: 2px;
-    display: inline-flex; align-items: center; justify-content: center;
-    background: #0f7a68; color: #fff; font-size: 8px; font-weight: 700;
-  }
-  .file-row.active .file-badge { background: #1268b3; }
-  .file-dirty-dot { width: 6px; height: 6px; margin-left: auto; border-radius: 50%; background: #d97706; flex-shrink: 0; }
-  .file-tree-empty { padding: 12px 10px; color: #7a8490; font-size: 11px; line-height: 1.5; }
   .toolbox-section {
     flex: 1; min-height: 120px; display: flex; flex-direction: column;
   }
@@ -497,7 +438,7 @@
     <div class="toolbar">
       <button class="tb-btn" id="btnNewDemo" title="Load the demo form">New Demo</button>
       <button class="tb-btn" id="btnNewEmpty" title="Clear the form">New Empty</button>
-      <button class="tb-btn primary" id="btnSave" title="Save current MXML file (Ctrl+S)" disabled>Save</button>
+      <button class="tb-btn primary" id="btnSave" title="Save / download MXML file (Ctrl+S)" disabled>Save</button>
       <span class="sep"></span>
       <button class="tb-btn" id="btnUndo" title="Undo (Ctrl+Z)">Undo</button>
       <button class="tb-btn" id="btnRedo" title="Redo (Ctrl+Y)">Redo</button>
@@ -513,23 +454,6 @@
 
   <main class="workspace">
     <aside class="left-panel">
-      <section class="project-section">
-        <div class="panel-title">Project <span class="panel-count" id="projectCount"></span></div>
-        <div class="project-bar">
-          <select id="projectSelect" aria-label="Current project"></select>
-          <button class="icon-btn" id="btnNewProject" title="New project">+</button>
-          <button class="icon-btn" id="btnRenameProject" title="Rename project" disabled>✎</button>
-          <button class="icon-btn danger" id="btnDeleteProject" title="Delete project" disabled>×</button>
-          <button class="icon-btn" id="btnExportProject" title="Export project as ZIP" disabled>⇩</button>
-        </div>
-        <div class="file-bar">
-          <button class="mini-btn" id="btnNewFile" title="Create a new MXML file" disabled>New MXML</button>
-          <button class="mini-btn" id="btnSaveFile" title="Save current file (Ctrl+S)" disabled>Save</button>
-          <button class="mini-btn danger" id="btnDeleteFile" title="Delete current MXML file" disabled>Delete</button>
-        </div>
-        <div class="project-status" id="projectStatus">Connecting…</div>
-        <div id="fileTree" class="file-tree"></div>
-      </section>
       <section class="toolbox-section">
         <div class="panel-title">Toolbox <span class="panel-count" id="toolboxCount"></span></div>
         <div class="toolbox-filter">
@@ -649,21 +573,14 @@
   var armedTag = null;
   var mxmlDirty = false;
   var mxmlApplyError = null;
-  var projects = [];
-  var currentProjectId = null;
-  var currentProject = null;
-  var projectFiles = [];
-  var currentFilePath = null;
-  var savedCanonical = null;
+  var webFileName = 'Application.mxml';
   var fileDirty = false;
   var fileBusy = false;
-  var apiOnline = false;
-  var projectError = '';
-  var projectNotice = '';
-  var projectNoticeTimer = null;
+  var statusError = '';
+  var notice = '';
+  var noticeTimer = null;
   var modalSubmitHandler = null;
   var collapsedToolGroups = {};
-  var folderCollapsed = {};
   var lastSelectionKey = undefined;
   var canvasPointerActive = false;
   var toolDrag = null;
@@ -974,10 +891,7 @@
     if (!splitter || !outline || !left) return;
 
     function limits() {
-      var project = document.querySelector('.project-section');
-      var projectVisible = project && window.getComputedStyle(project).display !== 'none';
-      var projectHeight = projectVisible ? project.getBoundingClientRect().height : 0;
-      var available = left.getBoundingClientRect().height - projectHeight -
+      var available = left.getBoundingClientRect().height -
         (splitter.getBoundingClientRect().height || 8) - 120;
       var min = 110;
       return { min: min, max: Math.max(min, available) };
@@ -1130,7 +1044,7 @@
         mxmlApplyError = mxmlApplyError || null;
         updateChrome();
         updateMxmlError();
-        flashProjectNotice('Opened ' + vsFileName);
+        flashNotice('Opened ' + vsFileName);
         if (activeTab === 'mxml') refreshMxmlText();
         return;
       }
@@ -1142,7 +1056,7 @@
         updateChrome();
         updateMxmlError();
         if (activeTab === 'mxml' && !mxmlDirty) refreshMxmlText();
-        flashProjectNotice('Updated from editor');
+        flashNotice('Updated from editor');
         return;
       }
       if (msg.type === 'saved') {
@@ -1151,7 +1065,7 @@
         vsLastSentText = canonicalMxml();
         updateChrome();
         updateFileChrome();
-        flashProjectNotice('Saved ' + vsFileName);
+        flashNotice('Saved ' + vsFileName);
         return;
       }
       if (msg.type === 'dirty') {
@@ -1160,14 +1074,14 @@
         return;
       }
       if (msg.type === 'codeSynced') {
-        flashProjectNotice('Synced ' + (msg.fileName || rustFileName()));
+        flashNotice('Synced ' + (msg.fileName || rustFileName()));
         return;
       }
       if (msg.type === 'error') {
         var em = msg.message || 'VS Code error';
-        projectError = em;
+        statusError = em;
         updateChrome();
-        flashProjectNotice(em);
+        flashNotice(em);
         return;
       }
     });
@@ -1175,38 +1089,8 @@
   }
 
   // ------------------------------------------------------------------
-  // project / SQLite MXML file management
+  // file chrome / notices
   // ------------------------------------------------------------------
-  async function apiFetch(path, options) {
-    options = options || {};
-    var init = { method: options.method || 'GET', cache: 'no-store', headers: {} };
-    if (options.body !== undefined) {
-      init.headers['Content-Type'] = 'application/json';
-      init.body = JSON.stringify(options.body);
-    }
-    var resp;
-    try {
-      resp = await fetch(path, init);
-    } catch (err) {
-      var netErr = new Error('Network error: ' + (err && err.message ? err.message : String(err)));
-      netErr.network = true;
-      throw netErr;
-    }
-    var text = await resp.text();
-    var data = null;
-    if (text) {
-      try { data = JSON.parse(text); } catch (_) {}
-    }
-    if (!resp.ok) {
-      var msg = data && (data.error || data.message) ? (data.error || data.message) : ('HTTP ' + resp.status);
-      var httpErr = new Error(msg);
-      httpErr.status = resp.status;
-      httpErr.data = data;
-      throw httpErr;
-    }
-    return data;
-  }
-
   function canonicalMxml() {
     return readOut(ex.rf_designer_mxml_build, ex.rf_designer_mxml_len);
   }
@@ -1214,337 +1098,30 @@
   function updateFileChrome() {
     if (isVsCode) {
       $('btnSave').disabled = !vsReady || fileBusy;
-      $('btnSaveFile').disabled = true;
-      $('btnDeleteFile').disabled = true;
-      $('btnNewFile').disabled = true;
-      $('btnExportProject').disabled = true;
-      $('btnRenameProject').disabled = true;
-      $('btnDeleteProject').disabled = true;
       var vsName = vsFileName || 'Untitled.mxml';
       if ($('mxmlFilename')) $('mxmlFilename').textContent = vsName + (fileDirty ? ' *' : '');
       document.title = (fileDirty ? '* ' : '') + vsName + ' — FlexUI Designer';
       return;
     }
-    var hasFile = !!(currentProjectId && currentFilePath);
-    var busy = fileBusy;
-    $('btnSave').disabled = !hasFile || busy;
-    $('btnSaveFile').disabled = !hasFile || busy;
-    $('btnDeleteFile').disabled = !hasFile || busy;
-    $('btnNewFile').disabled = !currentProjectId || busy;
-    $('btnExportProject').disabled = !currentProjectId || busy;
-    $('btnRenameProject').disabled = !currentProjectId || busy;
-    $('btnDeleteProject').disabled = !currentProjectId || busy;
-    var name = currentFilePath || 'Untitled.mxml';
-    var label = (currentProject ? currentProject.name + ' / ' : '') + name + (fileDirty ? ' *' : '');
-    if ($('mxmlFilename')) $('mxmlFilename').textContent = label;
-    document.title = (fileDirty ? '* ' : '') + name + ' — FlexUI Designer';
+    $('btnSave').disabled = !ex || fileBusy;
+    if ($('mxmlFilename')) $('mxmlFilename').textContent = webFileName;
+    document.title = webFileName + ' — FlexUI Designer';
   }
 
-  function renderProjectStatus() {
-    var el = $('projectStatus');
-    var count = $('projectCount');
-    if (count) count.textContent = currentProject ? (projectFiles.length + (projectFiles.length === 1 ? ' file' : ' files')) : '';
-    if (!apiOnline) {
-      el.textContent = projectError || 'Project API unavailable — run node server/index.mjs';
-      el.className = 'project-status error';
-      return;
-    }
-    if (!currentProject) {
-      el.textContent = projectError || 'No project selected';
-      el.className = 'project-status' + (projectError ? ' error' : '');
-      return;
-    }
-    el.textContent = 'SQLite · ' + projectFiles.length + (projectFiles.length === 1 ? ' file' : ' files') +
-      (fileDirty ? ' · unsaved changes' : '') + (projectError ? ' · ' + projectError : '');
-    el.className = 'project-status' + (projectError ? ' error' : '');
-  }
-
-  function setProjectError(msg) {
-    projectError = msg || '';
-    renderProjectStatus();
+  function flashNotice(msg) {
+    notice = msg || '';
+    if (noticeTimer) clearTimeout(noticeTimer);
+    noticeTimer = null;
     updateChrome();
-  }
-
-  function flashProjectNotice(msg) {
-    projectNotice = msg || '';
-    if (projectNoticeTimer) clearTimeout(projectNoticeTimer);
-    projectNoticeTimer = null;
-    updateChrome();
-    if (projectNotice) {
-      var shown = projectNotice;
-      projectNoticeTimer = setTimeout(function () {
-        if (projectNotice === shown) {
-          projectNotice = '';
-          projectNoticeTimer = null;
+    if (notice) {
+      var shown = notice;
+      noticeTimer = setTimeout(function () {
+        if (notice === shown) {
+          notice = '';
+          noticeTimer = null;
           updateChrome();
         }
       }, 4000);
-    }
-  }
-
-  function handleProjectError(err) {
-    if (err && (err.network || (err.status === 404 && !err.data))) apiOnline = false;
-    var msg = err && err.message ? err.message : String(err);
-    projectError = 'Project error: ' + msg;
-    renderProjectSelect();
-    renderProjectStatus();
-    updateChrome();
-    console.warn('Project API error:', err);
-  }
-
-  function setFileDirty(v) {
-    v = !!v;
-    if (fileDirty === v) return;
-    fileDirty = v;
-    renderFileTree();
-    renderProjectStatus();
-    updateFileChrome();
-  }
-
-  function syncDirtyFlag() {
-    if (!ex) return;
-    if (isVsCode) return;
-    if (mxmlDirty && activeTab === 'mxml') {
-      setFileDirty(true);
-      return;
-    }
-    if (!currentProjectId || !currentFilePath || savedCanonical === null) {
-      setFileDirty(false);
-      return;
-    }
-    setFileDirty(canonicalMxml() !== savedCanonical);
-  }
-
-  function renderProjectSelect() {
-    var sel = $('projectSelect');
-    sel.innerHTML = '';
-    if (!projects.length) {
-      var opt = document.createElement('option');
-      opt.value = '';
-      opt.textContent = apiOnline ? 'No projects' : 'Project service offline';
-      sel.appendChild(opt);
-      sel.disabled = true;
-    } else {
-      sel.disabled = false;
-      projects.forEach(function (p) {
-        var o = document.createElement('option');
-        o.value = String(p.id);
-        o.textContent = p.name + ' (' + (p.fileCount == null ? 0 : p.fileCount) + ')';
-        o.title = p.description || p.name;
-        sel.appendChild(o);
-      });
-      if (currentProjectId) sel.value = String(currentProjectId);
-    }
-    updateFileChrome();
-  }
-
-  function buildFileTree(files) {
-    var root = { dirs: new Map(), files: [], name: '', path: '' };
-    files.forEach(function (f) {
-      var parts = f.path.split('/');
-      var node = root;
-      for (var i = 0; i < parts.length - 1; i++) {
-        var seg = parts[i];
-        if (!node.dirs.has(seg)) {
-          node.dirs.set(seg, {
-            dirs: new Map(),
-            files: [],
-            name: seg,
-            path: parts.slice(0, i + 1).join('/')
-          });
-        }
-        node = node.dirs.get(seg);
-      }
-      node.files.push(f);
-    });
-    return root;
-  }
-
-  function renderFileTree() {
-    var list = $('fileTree');
-    if (!list) return;
-    list.innerHTML = '';
-    if (!currentProject) {
-      var emptyProject = document.createElement('div');
-      emptyProject.className = 'file-tree-empty';
-      emptyProject.textContent = apiOnline ? 'Select or create a project.' : 'Project API unavailable. Start the Node server with SQLite support.';
-      list.appendChild(emptyProject);
-      return;
-    }
-    if (!projectFiles.length) {
-      var emptyFiles = document.createElement('div');
-      emptyFiles.className = 'file-tree-empty';
-      emptyFiles.textContent = 'No MXML files yet. Click New MXML to create one.';
-      list.appendChild(emptyFiles);
-      return;
-    }
-    var root = buildFileTree(projectFiles);
-    function appendFile(parent, file, depth) {
-      var row = document.createElement('div');
-      row.className = 'file-row' + (file.path === currentFilePath ? ' active' : '');
-      row.dataset.path = file.path;
-      row.style.paddingLeft = (8 + depth * 12) + 'px';
-      row.title = file.path;
-      var badge = document.createElement('span');
-      badge.className = 'file-badge';
-      badge.textContent = 'X';
-      var name = document.createElement('span');
-      name.className = 'file-name';
-      name.textContent = file.name;
-      row.appendChild(badge);
-      row.appendChild(name);
-      if (file.path === currentFilePath && fileDirty) {
-        var dot = document.createElement('span');
-        dot.className = 'file-dirty-dot';
-        dot.title = 'Unsaved changes';
-        row.appendChild(dot);
-      }
-      parent.appendChild(row);
-    }
-    function appendDir(parent, dirNode, depth) {
-      var key = currentProjectId + ':' + dirNode.path;
-      var collapsed = !!folderCollapsed[key];
-      var header = document.createElement('div');
-      header.className = 'file-dir-row';
-      header.dataset.dirKey = key;
-      header.style.paddingLeft = (8 + depth * 12) + 'px';
-      header.title = 'Click to ' + (collapsed ? 'expand' : 'collapse') + ' ' + dirNode.path;
-      var caret = document.createElement('span');
-      caret.className = 'file-caret';
-      caret.textContent = collapsed ? '▸' : '▾';
-      var name = document.createElement('span');
-      name.className = 'file-dir-name';
-      name.textContent = dirNode.name;
-      header.appendChild(caret);
-      header.appendChild(name);
-      parent.appendChild(header);
-      if (!collapsed) {
-        Array.from(dirNode.dirs.keys()).sort(function (a, b) { return a.localeCompare(b); }).forEach(function (k) {
-          appendDir(parent, dirNode.dirs.get(k), depth + 1);
-        });
-        dirNode.files.slice().sort(function (a, b) { return a.name.localeCompare(b.name); }).forEach(function (f) {
-          appendFile(parent, f, depth + 1);
-        });
-      }
-    }
-    Array.from(root.dirs.keys()).sort(function (a, b) { return a.localeCompare(b); }).forEach(function (k) {
-      appendDir(list, root.dirs.get(k), 0);
-    });
-    root.files.slice().sort(function (a, b) { return a.name.localeCompare(b.name); }).forEach(function (f) {
-      appendFile(list, f, 0);
-    });
-  }
-
-  async function reloadProjectList(preferredId) {
-    var data = await apiFetch('/api/projects');
-    projects = data.projects || [];
-    apiOnline = true;
-    if (preferredId) currentProjectId = preferredId;
-    if (!currentProjectId || !projects.some(function (p) { return p.id === currentProjectId; })) {
-      currentProjectId = projects.length ? projects[0].id : null;
-    }
-    renderProjectSelect();
-    return projects;
-  }
-
-  async function refreshCurrentProjectFiles() {
-    if (!currentProjectId) return;
-    var data = await apiFetch('/api/projects/' + currentProjectId);
-    currentProject = data.project;
-    projectFiles = data.files || [];
-    projects = projects.map(function (p) {
-      return p.id === currentProject.id ? Object.assign({}, p, currentProject) : p;
-    });
-    renderProjectSelect();
-    renderFileTree();
-    renderProjectStatus();
-    updateFileChrome();
-  }
-
-  async function openFile(path, opts) {
-    opts = opts || {};
-    if (!currentProjectId || !ex) return false;
-    if (fileBusy) return false;
-    if (!opts.skipConfirm && fileDirty) {
-      if (!confirm('Discard unsaved changes in ' + (currentFilePath || 'the current file') + '?')) return false;
-    }
-    fileBusy = true;
-    updateFileChrome();
-    try {
-      setProjectError('');
-      var data = await apiFetch('/api/projects/' + currentProjectId + '/file?path=' + encodeURIComponent(path));
-      var ok = applyMxmlText(data.content);
-      mxmlDirty = false;
-      $('mxmlDirtyBadge').classList.add('hidden');
-      if (!ok) {
-        refresh();
-        var errMsg = (state && state.error) ? state.error : 'MXML could not be parsed';
-        mxmlApplyError = errMsg;
-        updateMxmlError();
-        setProjectError('Failed to open ' + path + ': ' + errMsg);
-        return false;
-      }
-      ex.rf_designer_clear_error();
-      currentFilePath = data.path || path;
-      mxmlApplyError = null;
-      savedCanonical = canonicalMxml();
-      fileDirty = false;
-      refreshMxmlText();
-      refresh();
-      renderFileTree();
-      renderProjectStatus();
-      updateFileChrome();
-      flashProjectNotice('Opened ' + currentFilePath);
-      return true;
-    } catch (err) {
-      handleProjectError(err);
-      return false;
-    } finally {
-      fileBusy = false;
-      updateFileChrome();
-    }
-  }
-
-  async function openProject(id, opts) {
-    opts = opts || {};
-    if (!opts.skipConfirm && fileDirty) {
-      if (!confirm('Discard unsaved changes in ' + (currentFilePath || 'the current file') + '?')) return false;
-    }
-    try {
-      setProjectError('');
-      var data = await apiFetch('/api/projects/' + id);
-      currentProjectId = data.project.id;
-      currentProject = data.project;
-      projectFiles = data.files || [];
-      projects = projects.map(function (p) {
-        return p.id === currentProject.id ? Object.assign({}, p, currentProject) : p;
-      });
-      renderProjectSelect();
-      renderFileTree();
-      renderProjectStatus();
-      updateFileChrome();
-      var path = opts.filePath || null;
-      if (!path) {
-        var main = projectFiles.find(function (f) { return f.path === 'Application.mxml'; });
-        path = main ? main.path : (projectFiles.length ? projectFiles[0].path : null);
-      }
-      if (path) return await openFile(path, { skipConfirm: true });
-      currentFilePath = null;
-      savedCanonical = null;
-      fileDirty = false;
-      mxmlDirty = false;
-      mxmlApplyError = null;
-      ex.rf_designer_new_empty();
-      ex.rf_designer_clear_error();
-      refreshMxmlText();
-      refresh();
-      renderFileTree();
-      renderProjectStatus();
-      updateFileChrome();
-      return true;
-    } catch (err) {
-      handleProjectError(err);
-      return false;
     }
   }
 
@@ -1577,173 +1154,24 @@
       vscodeApi.postMessage({ type: 'save', text: vsText });
       return true;
     }
-    if (!currentProjectId || !currentFilePath || fileBusy || !ex) return false;
+    if (!ex) return false;
     if (activeTab === 'mxml' && mxmlDirty) {
       if (!applyEditorToDesigner(false)) return false;
     }
-    fileBusy = true;
-    updateFileChrome();
-    try {
-      setProjectError('');
-      var content = canonicalMxml();
-      var data = await apiFetch('/api/projects/' + currentProjectId + '/file?path=' + encodeURIComponent(currentFilePath), {
-        method: 'PUT',
-        body: { content: content }
-      });
-      savedCanonical = content;
-      fileDirty = false;
-      mxmlDirty = false;
-      if (data.project) {
-        currentProject = data.project;
-        projects = projects.map(function (p) {
-          return p.id === currentProject.id ? Object.assign({}, p, currentProject) : p;
-        });
-      }
-      if (data.files) projectFiles = data.files;
-      renderProjectSelect();
-      renderFileTree();
-      renderProjectStatus();
-      refresh();
-      flashProjectNotice('Saved ' + currentFilePath);
-      return true;
-    } catch (err) {
-      handleProjectError(err);
-      return false;
-    } finally {
-      fileBusy = false;
-      updateFileChrome();
-    }
-  }
-
-  async function exportCurrentProject() {
-    if (!currentProjectId || fileBusy) return;
-    if (fileDirty || (activeTab === 'mxml' && mxmlDirty)) {
-      var saved = await saveCurrentFile();
-      if (!saved) return;
-    }
-    try {
-      var a = document.createElement('a');
-      a.href = '/api/projects/' + currentProjectId + '/export';
-      a.download = (currentProject ? currentProject.name : 'project') + '.zip';
-      a.style.display = 'none';
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      flashProjectNotice('Exported project ZIP');
-    } catch (err) {
-      setProjectError('Could not export project: ' + (err && err.message ? err.message : String(err)));
-    }
-  }
-
-  async function deleteCurrentFile() {
-    if (!currentProjectId || !currentFilePath || fileBusy) return;
-    var doomed = currentFilePath;
-    if (!confirm('Delete ' + doomed + ' from this project?')) return;
-    fileBusy = true;
-    updateFileChrome();
-    var deletedOk = false;
-    try {
-      setProjectError('');
-      var data = await apiFetch('/api/projects/' + currentProjectId + '/file?path=' + encodeURIComponent(doomed), { method: 'DELETE' });
-      if (data.project) {
-        currentProject = data.project;
-        projects = projects.map(function (p) {
-          return p.id === currentProject.id ? Object.assign({}, p, currentProject) : p;
-        });
-      }
-      if (data.files) projectFiles = data.files;
-      currentFilePath = null;
-      savedCanonical = null;
-      fileDirty = false;
-      mxmlDirty = false;
-      mxmlApplyError = null;
-      renderProjectSelect();
-      renderFileTree();
-      renderProjectStatus();
-      deletedOk = true;
-    } catch (err) {
-      handleProjectError(err);
-    } finally {
-      fileBusy = false;
-      updateFileChrome();
-    }
-    if (!deletedOk) return;
-    var next = projectFiles.find(function (f) { return f.path === 'Application.mxml'; }) || (projectFiles.length ? projectFiles[0] : null);
-    if (next) {
-      await openFile(next.path, { skipConfirm: true });
-    } else {
-      ex.rf_designer_new_empty();
-      ex.rf_designer_clear_error();
-      refreshMxmlText();
-      refresh();
-      renderFileTree();
-      renderProjectStatus();
-      updateFileChrome();
-    }
-    flashProjectNotice('Deleted ' + doomed);
-  }
-
-  async function deleteCurrentProject() {
-    if (!currentProjectId || fileBusy || !currentProject) return;
-    if (!confirm('Delete project "' + currentProject.name + '" and all its MXML files? Unsaved changes will be lost.')) return;
-    fileBusy = true;
-    updateFileChrome();
-    try {
-      setProjectError('');
-      await apiFetch('/api/projects/' + currentProjectId, { method: 'DELETE' });
-      currentProjectId = null;
-      currentProject = null;
-      currentFilePath = null;
-      savedCanonical = null;
-      fileDirty = false;
-      mxmlDirty = false;
-      projectFiles = [];
-      await reloadProjectList(null);
-      if (!projects.length) {
-        var created = await apiFetch('/api/projects', {
-          method: 'POST',
-          body: { name: 'My Flex Project', description: 'Default project' }
-        });
-        currentProjectId = created.project.id;
-        await reloadProjectList(currentProjectId);
-      }
-      fileBusy = false;
-      await openProject(currentProjectId, { skipConfirm: true });
-      flashProjectNotice('Project deleted');
-    } catch (err) {
-      handleProjectError(err);
-    } finally {
-      fileBusy = false;
-      updateFileChrome();
-    }
-  }
-
-  async function initProjects() {
-    try {
-      setProjectError('');
-      await reloadProjectList(currentProjectId);
-      if (!projects.length) {
-        var created = await apiFetch('/api/projects', {
-          method: 'POST',
-          body: { name: 'My Flex Project', description: 'Default project' }
-        });
-        currentProjectId = created.project.id;
-        await reloadProjectList(currentProjectId);
-      }
-      apiOnline = true;
-      renderProjectStatus();
-      await openProject(currentProjectId, { skipConfirm: true });
-    } catch (err) {
-      if (err && (err.network || (err.status === 404 && !err.data))) apiOnline = false;
-      projectError = 'Project service unavailable: ' + (err && err.message ? err.message : String(err));
-      currentProject = null;
-      projectFiles = [];
-      renderProjectSelect();
-      renderProjectStatus();
-      renderFileTree();
-      updateFileChrome();
-      console.warn('Project API unavailable:', err);
-    }
+    var content = canonicalMxml();
+    var fileName = webFileName;
+    var blob = new Blob([content], { type: 'application/xml;charset=utf-8' });
+    var url = URL.createObjectURL(blob);
+    var link = document.createElement('a');
+    link.href = url;
+    link.download = fileName;
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    flashNotice('Downloaded ' + fileName);
+    return true;
   }
 
   // ------------------------------------------------------------------
@@ -1827,134 +1255,6 @@
     if (ev.target === $('modalOverlay')) closeModal();
   });
 
-  function openNewProjectModal() {
-    if (fileDirty && !confirm('Create a new project and discard unsaved changes in ' + (currentFilePath || 'the current file') + '?')) return;
-    openModal({
-      title: 'New Project',
-      fields: [
-        { key: 'name', label: 'Project name', value: 'New FlexUI Project', placeholder: 'My Project' },
-        { key: 'description', label: 'Description', value: '', placeholder: 'Optional description' }
-      ],
-      okLabel: 'Create Project',
-      onSubmit: async function (values) {
-        var data = await apiFetch('/api/projects', {
-          method: 'POST',
-          body: { name: values.name, description: values.description }
-        });
-        currentProjectId = data.project.id;
-        await reloadProjectList(currentProjectId);
-        await openProject(currentProjectId, { skipConfirm: true });
-        flashProjectNotice('Created project ' + data.project.name);
-      }
-    });
-  }
-
-  function openRenameProjectModal() {
-    if (!currentProject) return;
-    var pid = currentProject.id;
-    openModal({
-      title: 'Rename Project',
-      fields: [
-        { key: 'name', label: 'Project name', value: currentProject.name },
-        { key: 'description', label: 'Description', value: currentProject.description || '' }
-      ],
-      okLabel: 'Save Changes',
-      onSubmit: async function (values) {
-        var data = await apiFetch('/api/projects/' + pid, {
-          method: 'PATCH',
-          body: { name: values.name, description: values.description }
-        });
-        currentProject = data.project;
-        projects = projects.map(function (p) {
-          return p.id === currentProject.id ? Object.assign({}, p, currentProject) : p;
-        });
-        renderProjectSelect();
-        renderFileTree();
-        renderProjectStatus();
-        updateFileChrome();
-        flashProjectNotice('Renamed project to ' + data.project.name);
-      }
-    });
-  }
-
-  function suggestNewFilePath() {
-    var candidate = 'Application.mxml';
-    var n = 2;
-    var used = {};
-    projectFiles.forEach(function (f) { used[f.path.toLowerCase()] = true; });
-    while (used[candidate.toLowerCase()]) {
-      candidate = 'Application' + n + '.mxml';
-      n++;
-    }
-    return candidate;
-  }
-
-  function openNewFileModal() {
-    if (!currentProjectId || !ex) return;
-    if (fileDirty && !confirm('Create a new MXML file and discard unsaved changes in ' + (currentFilePath || 'the current file') + '?')) return;
-    var previousMxml = canonicalMxml();
-    var previousPath = currentFilePath;
-    var previousSaved = savedCanonical;
-    var previousDirty = fileDirty;
-    var pid = currentProjectId;
-    openModal({
-      title: 'New MXML File',
-      fields: [
-        { key: 'path', label: 'File path', value: suggestNewFilePath(), placeholder: 'screens/Login.mxml' }
-      ],
-      hint: 'Use "/" to place the file in subfolders, for example screens/Login.mxml. The .mxml extension is added automatically.',
-      okLabel: 'Create File',
-      onSubmit: async function (values) {
-        var raw = String(values.path || '').trim().replace(/\\/g, '/').replace(/^\/+/, '');
-        if (!raw) throw new Error('File path is required');
-        if (!/\.mxml$/i.test(raw)) raw += '.mxml';
-        try {
-          ex.rf_designer_new_empty();
-          ex.rf_designer_clear_error();
-          mxmlDirty = false;
-          mxmlApplyError = null;
-          refresh();
-          var content = canonicalMxml();
-          var data = await apiFetch('/api/projects/' + pid + '/files', {
-            method: 'POST',
-            body: { path: raw, content: content }
-          });
-          currentProjectId = pid;
-          if (data.project) {
-            currentProject = data.project;
-            projects = projects.map(function (p) {
-              return p.id === currentProject.id ? Object.assign({}, p, currentProject) : p;
-            });
-          }
-          if (data.files) projectFiles = data.files;
-          currentFilePath = data.file ? data.file.path : raw;
-          savedCanonical = content;
-          fileDirty = false;
-          mxmlDirty = false;
-          mxmlApplyError = null;
-          renderProjectSelect();
-          renderFileTree();
-          renderProjectStatus();
-          refreshMxmlText();
-          refresh();
-          updateFileChrome();
-          flashProjectNotice('Created ' + currentFilePath);
-        } catch (err) {
-          try { applyMxmlText(previousMxml); } catch (_) {}
-          currentFilePath = previousPath;
-          savedCanonical = previousSaved;
-          fileDirty = previousDirty;
-          refreshMxmlText();
-          refresh();
-          renderFileTree();
-          renderProjectStatus();
-          updateFileChrome();
-          throw err;
-        }
-      }
-    });
-  }
-
   // ------------------------------------------------------------------
   // status / toolbar / mxml text
   // ------------------------------------------------------------------
@@ -1976,11 +1276,11 @@
     if (armedTag) {
       var armedEntry = catalog.find(function (e) { return e.tag === armedTag; });
       statusMsg = 'Click on the canvas to place ' + (armedEntry ? armedEntry.label : armedTag) + ' · Esc to cancel';
-    } else if (projectNotice) {
-      statusMsg = projectNotice;
+    } else if (notice) {
+      statusMsg = notice;
     }
     $('statusMessage').textContent = statusMsg;
-    var combinedError = state.error || projectError || '';
+    var combinedError = state.error || statusError || '';
     $('statusError').textContent = combinedError;
     var propErr = $('propError');
     if (state.error) {
@@ -2011,7 +1311,7 @@
   }
 
   function rustFileName() {
-    var source = isVsCode ? vsFileName : currentFilePath;
+    var source = isVsCode ? vsFileName : webFileName;
     source = String(source || 'Application.mxml').replace(/\*\s*$/, '');
     var parts = source.split(/[\\/]/);
     var base = parts[parts.length - 1] || 'Application.mxml';
@@ -2023,17 +1323,17 @@
     if (mxmlDirty && !applyEditorToDesigner(false)) return;
     var text = readOut(ex.rf_designer_rust_build, ex.rf_designer_rust_len);
     if (text.indexOf('// rust-mxmlc generation failed:') === 0) {
-      flashProjectNotice(text.split('\n')[0]);
+      flashNotice(text.split('\n')[0]);
       return;
     }
     var fileName = rustFileName();
     if (isVsCode) {
       if (!vsReady) {
-        flashProjectNotice('VS Code is not ready');
+        flashNotice('VS Code is not ready');
         return;
       }
       vscodeApi.postMessage({ type: 'syncCode', fileName: fileName, text: text, sourceUri: vsUri });
-      flashProjectNotice('Syncing ' + fileName + '…');
+      flashNotice('Syncing ' + fileName + '…');
       return;
     }
     var blob = new Blob([text], { type: 'text/rust;charset=utf-8' });
@@ -2046,7 +1346,7 @@
     link.click();
     link.remove();
     setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
-    flashProjectNotice('Downloaded ' + fileName);
+    flashNotice('Downloaded ' + fileName);
   }
 
   function copyRustCode() {
@@ -2061,11 +1361,11 @@
       var ok = false;
       try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
       document.body.removeChild(ta);
-      flashProjectNotice(ok ? 'Copied generated Rust to clipboard' : 'Copy failed — select the Rust code manually');
+      flashNotice(ok ? 'Copied generated Rust to clipboard' : 'Copy failed — select the Rust code manually');
     }
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(text).then(function () {
-        flashProjectNotice('Copied generated Rust to clipboard');
+        flashNotice('Copied generated Rust to clipboard');
       }, fallback);
     } else {
       fallback();
@@ -2404,7 +1704,6 @@
     drawOverlay();
     updateOutline();
     updateChrome();
-    if (!canvasPointerActive) syncDirtyFlag();
     if (activeTab === 'mxml' && !mxmlDirty) refreshMxmlText();
     if (activeTab === 'rust') refreshRustText();
     var selKey = (state.rootTag || '') + '|' + (state.selected ? (state.selectedIndex + ':' + state.selected.id + ':' + state.selected.tag) : 'none');
@@ -2689,39 +1988,7 @@
     refresh();
   });
 
-  $('projectSelect').addEventListener('change', async function () {
-    var id = parseInt($('projectSelect').value, 10);
-    if (!id) return;
-    if (fileDirty && !confirm('Discard unsaved changes in ' + (currentFilePath || 'the current file') + '?')) {
-      renderProjectSelect();
-      return;
-    }
-    await openProject(id, { skipConfirm: true });
-  });
-  $('btnNewProject').addEventListener('click', openNewProjectModal);
-  $('btnRenameProject').addEventListener('click', openRenameProjectModal);
-  $('btnDeleteProject').addEventListener('click', deleteCurrentProject);
-  $('btnExportProject').addEventListener('click', exportCurrentProject);
-  $('btnNewFile').addEventListener('click', openNewFileModal);
-  $('btnSaveFile').addEventListener('click', function () { saveCurrentFile(); });
   $('btnSave').addEventListener('click', function () { saveCurrentFile(); });
-  $('btnDeleteFile').addEventListener('click', deleteCurrentFile);
-
-  $('fileTree').addEventListener('click', function (ev) {
-    var dirRow = ev.target.closest('.file-dir-row');
-    if (dirRow) {
-      var key = dirRow.dataset.dirKey;
-      if (key) {
-        folderCollapsed[key] = !folderCollapsed[key];
-        renderFileTree();
-      }
-      return;
-    }
-    var fileRow = ev.target.closest('.file-row');
-    if (fileRow && fileRow.dataset.path) {
-      openFile(fileRow.dataset.path);
-    }
-  });
 
   // ------------------------------------------------------------------
   // toolbar / tabs / mxml
@@ -2801,7 +2068,6 @@
     $('mxmlDirtyBadge').classList.remove('hidden');
     mxmlApplyError = null;
     updateMxmlError();
-    setFileDirty(true);
   });
 
   $('btnApplyMxml').addEventListener('click', function () {
@@ -2907,7 +2173,7 @@
       dot.classList.add('ready');
       $('wasmBadge').textContent = 'wasm ready · ' + catalog.length + ' components';
       refresh();
-      if (isVsCode) initVsCode(); else initProjects();
+      if (isVsCode) initVsCode(); else updateFileChrome();
     } catch (err) {
       console.error(err);
       var dot = $('wasmDot');
