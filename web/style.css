@@ -68,6 +68,44 @@ input[type=checkbox] { accent-color: var(--accent); }
 .empty-card h2::first-letter { color: var(--accent); }
 .empty-card p { margin: 6px 0; color: #b8c4d8; font-size: 13px; }
 .empty-card code { background: #0d1017; padding: 1px 5px; border-radius: 4px; color: var(--accent-2); }
+.wasm-loader {
+  margin: 16px 0 4px; padding: 12px 14px; text-align: left;
+  background: #141a26; border: 1px solid var(--line); border-radius: 10px;
+}
+.wasm-loader[hidden] { display: none; }
+.loader-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  margin-bottom: 8px; font-size: 12px; font-weight: 600; color: #dbe5f5;
+}
+.loader-pct { color: var(--accent-2); font-variant-numeric: tabular-nums; font-size: 12px; }
+.progress-track {
+  position: relative; height: 8px; border-radius: 999px; overflow: hidden;
+  background: #0a0d13; border: 1px solid #222b3d;
+}
+.progress-fill {
+  position: relative; height: 100%; width: 0%; border-radius: inherit;
+  background: linear-gradient(90deg, var(--accent), var(--accent-2));
+  box-shadow: 0 0 10px rgba(255, 107, 61, .45);
+  transition: width .18s ease;
+}
+.wasm-loader.indeterminate .progress-fill {
+  position: absolute; width: 38% !important; left: -40%; transition: none;
+  animation: wasm-indeterminate 1.15s ease-in-out infinite;
+}
+@keyframes wasm-indeterminate {
+  0% { left: -40%; }
+  100% { left: 100%; }
+}
+.wasm-loader.done .progress-fill {
+  background: linear-gradient(90deg, #2fbf85, var(--ok));
+  box-shadow: 0 0 10px rgba(61, 220, 151, .35);
+}
+.wasm-loader.error .progress-fill { background: var(--err); box-shadow: none; }
+.wasm-loader.error .loader-pct { color: var(--err); }
+.loader-sub {
+  margin-top: 8px; color: var(--muted); font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
 .shortcuts { margin-top: 14px; color: var(--muted); font-size: 11px; }
 .drop-overlay {
   position: absolute; inset: 0; display: none; align-items: center; justify-content: center;

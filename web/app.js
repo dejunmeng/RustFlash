@@ -88,25 +88,180 @@
     return out;
   }
 
+  const wasmLoader = $('wasmLoader');
+  const wasmProgress = $('wasmProgress');
+  const wasmProgressFill = $('wasmProgressFill');
+  const wasmLoaderLabel = $('wasmLoaderLabel');
+  const wasmLoaderPct = $('wasmLoaderPct');
+  const wasmLoaderSub = $('wasmLoaderSub');
+
+  function formatBytes(n) {
+    if (!isFinite(n) || n < 0) return '0 B';
+    if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MB';
+    if (n >= 1024) return (n / 1024).toFixed(0) + ' KB';
+    return Math.round(n) + ' B';
+  }
+
+  function setWasmProgress(opts) {
+    if (!wasmLoader || !wasmProgress || !wasmProgressFill) return;
+    wasmLoader.hidden = false;
+    wasmLoader.classList.remove('indeterminate', 'done', 'error');
+    if (opts.state) wasmLoader.classList.add(opts.state);
+    wasmLoaderLabel.textContent = opts.label || 'Loading engine…';
+    wasmLoaderSub.textContent = opts.sub || '';
+    const hasPct = typeof opts.pct === 'number' && isFinite(opts.pct);
+    let pct = 0;
+    if (hasPct) {
+      pct = Math.max(0, Math.min(100, opts.pct));
+      wasmProgressFill.style.width = pct.toFixed(1) + '%';
+      wasmProgress.setAttribute('aria-valuenow', String(Math.round(pct)));
+      wasmLoaderPct.textContent = Math.round(pct) + '%';
+    } else {
+      wasmProgressFill.style.width = '';
+      wasmProgress.removeAttribute('aria-valuenow');
+      wasmLoaderPct.textContent = '…';
+    }
+    const info = $('stateInfo');
+    if (info && !info.classList.contains('err')) {
+      info.textContent = (opts.label || 'Loading engine') + (hasPct ? ' ' + Math.round(pct) + '%' : '…');
+    }
+  }
+
+  function updateDownloadProgress(received, total) {
+    if (total > 0) {
+      if (received > total + 65536) {
+        setWasmProgress({
+          label: 'Downloading engine…',
+          pct: null,
+          sub: 'rustflash.wasm · ' + formatBytes(received) + ' downloaded',
+          state: 'indeterminate'
+        });
+      } else {
+        const pct = Math.min(100, received / total * 100);
+        setWasmProgress({
+          label: 'Downloading engine',
+          pct: pct,
+          sub: 'rustflash.wasm · ' + formatBytes(received) + ' / ' + formatBytes(total)
+        });
+      }
+    } else {
+      setWasmProgress({
+        label: 'Downloading engine…',
+        pct: null,
+        sub: 'rustflash.wasm · ' + formatBytes(received) + ' downloaded',
+        state: 'indeterminate'
+      });
+    }
+  }
+
+  async function fetchWasmBytes(url) {
+    const res = await fetch(url, { cache: 'no-cache' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const lenHeader = Number(res.headers.get('content-length') || 0);
+    const encoding = (res.headers.get('content-encoding') || '').toLowerCase();
+    // Browser fetch decodes compressed streams; Content-Length may then be the
+    // compressed size, so only use it as an exact total for identity responses.
+    const total = encoding && encoding !== 'identity'
+      ? 0
+      : (isFinite(lenHeader) && lenHeader > 0 ? lenHeader : 0);
+    setWasmProgress({
+      label: total ? 'Downloading engine' : 'Downloading engine…',
+      pct: total ? 0 : null,
+      sub: 'rustflash.wasm' + (total ? ' · 0 B / ' + formatBytes(total) : ' · connecting…'),
+      state: total ? '' : 'indeterminate'
+    });
+    if (!res.body || typeof res.body.getReader !== 'function') {
+      const buf = await res.arrayBuffer();
+      updateDownloadProgress(buf.byteLength, total || buf.byteLength);
+      return buf;
+    }
+    const reader = res.body.getReader();
+    const chunks = [];
+    let received = 0;
+    let lastPaint = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value && value.byteLength) {
+        chunks.push(value);
+        received += value.byteLength;
+        const now = performance.now();
+        if (now - lastPaint >= 50) {
+          lastPaint = now;
+          updateDownloadProgress(received, total);
+        }
+      }
+    }
+    if (total > 0) {
+      updateDownloadProgress(received, total);
+    } else {
+      setWasmProgress({
+        label: 'Downloading engine',
+        pct: null,
+        sub: 'rustflash.wasm · ' + formatBytes(received) + ' downloaded',
+        state: 'indeterminate'
+      });
+    }
+    const out = new Uint8Array(received);
+    let offset = 0;
+    for (const c of chunks) {
+      out.set(c, offset);
+      offset += c.byteLength;
+    }
+    return out.buffer;
+  }
+
   async function initWasm() {
     let buf = null;
     try {
       const wv = encodeURIComponent(window.RUSTFLASH_BUILD || String(Date.now()));
-      const res = await fetch('rustflash.wasm?v=' + wv, { cache: 'no-store' });
-      if (res.ok) buf = await res.arrayBuffer();
+      setWasmProgress({
+        label: 'Loading engine…',
+        pct: null,
+        sub: 'Preparing rustflash.wasm…',
+        state: 'indeterminate'
+      });
+      buf = await fetchWasmBytes('rustflash.wasm?v=' + wv);
     } catch (e) { /* file:// or missing server: fall back to embedded copy */ }
     try {
       if (!buf) {
+        setWasmProgress({
+          label: 'Loading embedded engine…',
+          pct: null,
+          sub: 'RustFlash engine is embedded in this page',
+          state: 'indeterminate'
+        });
         const emb = window.RUSTFLASH_EMBED && window.RUSTFLASH_EMBED.wasm;
         if (!emb) throw new Error('No embed.js or rustflash.wasm found');
         buf = b64ToBytes(emb).buffer;
       }
+      setWasmProgress({
+        label: 'Compiling WebAssembly…',
+        pct: null,
+        sub: 'Engine downloaded · ' + formatBytes(buf.byteLength) + ' · compiling…',
+        state: 'indeterminate'
+      });
+      await new Promise((resolve) => requestAnimationFrame(() => resolve()));
       const { instance } = await WebAssembly.instantiate(buf, {});
       ex = instance.exports;
       if (ex.rf_set_gpu_mode) ex.rf_set_gpu_mode(gpuEnabled ? 1 : 0);
+      setWasmProgress({
+        label: 'Engine ready',
+        pct: 100,
+        sub: 'rustflash.wasm ready · ' + formatBytes(buf.byteLength),
+        state: 'done'
+      });
       $('stateInfo').textContent = 'WASM ready';
+      setTimeout(() => { if (wasmLoader) wasmLoader.hidden = true; }, 300);
     } catch (e) {
-      showToast('Failed to load WASM module: ' + (e && e.message ? e.message : e), true);
+      const msg = e && e.message ? e.message : String(e);
+      setWasmProgress({
+        label: 'Failed to load engine',
+        pct: 100,
+        sub: msg,
+        state: 'error'
+      });
+      showToast('Failed to load WASM module: ' + msg, true);
       $('stateInfo').textContent = 'WASM load failed';
       $('stateInfo').classList.add('err');
       return;

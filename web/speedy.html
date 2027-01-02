@@ -46,6 +46,16 @@
         <h2>RustFlash</h2>
         <p>A Flash 3/4 player rewritten in Rust and compiled to WebAssembly.</p>
         <p>Choose a sample SWF above, or drop a <code>.swf</code> file here.</p>
+        <div class="wasm-loader" id="wasmLoader" aria-live="polite">
+          <div class="loader-head">
+            <span id="wasmLoaderLabel">Loading engine…</span>
+            <span class="loader-pct" id="wasmLoaderPct">0%</span>
+          </div>
+          <div class="progress-track" id="wasmProgress" role="progressbar" aria-label="Loading RustFlash WebAssembly engine" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+            <div class="progress-fill" id="wasmProgressFill"></div>
+          </div>
+          <div class="loader-sub" id="wasmLoaderSub">Preparing rustflash.wasm…</div>
+        </div>
         <div class="shortcuts">Drag / wheel / click: mouse and text editing · Space: play/pause · →: step · R: restart</div>
       </div>
     </div>
