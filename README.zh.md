@@ -91,18 +91,15 @@ py -m http.server 8000 --directory web
 
 | 页面 | 可以体验什么 |
 | --- | --- |
-| `http://localhost:8000/` | SWF 播放器 — 选择内置示例或拖入 `.swf` |
-| `http://localhost:8000/FlexDemo.html` | Rust-native Flex HelloWorld |
-| `http://localhost:8000/FlexDemos.html` | Flexlib 示例浏览器（`?sample=0` 指定初始页） |
+| `http://localhost:8000/` | 导航页，展示两个演示的截图入口 |
+| `http://localhost:8000/speedy.html` | Speedy SWF 动画（`c_speedy.swf`） |
 | `http://localhost:8000/flex_designer.html` | FlexUI/MXML 可视化设计器 |
-| `http://localhost:8000/scratch.html` | Scratch 2.0 stage 播放器 |
-| `http://localhost:8000/editor.html` | Scratch 积木编辑器 |
 
-也可以使用 VS Code Live Server 或任意静态服务器。`file://` 内嵌资源提供离线回退，但加载 WASM、示例和字体时推荐使用 HTTP。
+也可以使用 VS Code Live Server 或任意静态服务器。精简后的 `web/` 只保留 Speedy 动画和 FlexUI 设计器演示，减少页面加载体积。
 
-### SWF 播放器操作
+### Speedy 播放器操作
 
-- 在“示例”中选择内置 SWF，或点击“打开文件…”/将 `.swf` 拖入页面。
+- `speedy.html` 会自动加载 `samples/c_speedy.swf`，也可以点击“打开文件…”/将 `.swf` 拖入页面。
 - `Space`：播放/暂停。`→`：单步前进一帧。`R`：重新播放。
 - 支持鼠标点击、拖动、滚轮、文本编辑、IME 和 Trace 日志面板。
 - 可以调整抗锯齿和四种缩放模式：Show All、No Border、Exact Fit、No Scale。
@@ -112,13 +109,10 @@ py -m http.server 8000 --directory web
 
 | 参数 | 作用 |
 | --- | --- |
-| `?sample=c_test.swf` | 启动后加载指定内置示例 |
 | `?gpu=0` | 强制使用 CPU Canvas2D 渲染 |
 | `?gpu=1` | 强制使用 WebGL2 渲染 |
 | `?aa=0` | 默认关闭抗锯齿 |
 | `?scale=0` – `?scale=3` | 设置初始缩放模式 |
-
-Flex 页面使用 `?no-gpu` 强制 CPU 渲染；`FlexDemos.html?sample=0` 可指定初始示例页。
 
 ## MXML 与 FlexUI 工作流
 
@@ -177,20 +171,16 @@ cargo run -p rustflash-flex --example tweener_demo
 以下是 Windows PowerShell 示例（Git Bash/Linux/macOS 使用 `cp`）：
 
 ```powershell
-# SWF 播放器
+# SWF 播放器 / Speedy 演示
 cargo build --release -p rustflash-player --target wasm32-unknown-unknown
 Copy-Item target\wasm32-unknown-unknown\release\rustflash_player.wasm web\rustflash.wasm
 
-# Flex HelloWorld
-cargo build --release -p rustflash-flex-hello --target wasm32-unknown-unknown
-Copy-Item target\wasm32-unknown-unknown\release\rustflash_flex_hello.wasm web\flex_hello.wasm
-
-# Flexlib 示例
-cargo build --release -p rustflash-flex-demos --target wasm32-unknown-unknown
-Copy-Item target\wasm32-unknown-unknown\release\rustflash_flex_demos.wasm web\flex_demos.wasm
+# FlexUI / MXML 设计器
+cargo build --release -p rustflash-flex-designer --target wasm32-unknown-unknown
+Copy-Item target\wasm32-unknown-unknown\release\rustflash_flex_designer.wasm web\flex_designer.wasm
 ```
 
-修改 Rust 源码后，需要重新构建并替换对应的 `web/*.wasm` 文件。
+修改 Rust 源码后，需要重新构建并替换对应的 `web/*.wasm` 文件。`flex-hello` 和 `flex-demos` crate 仍可作为工作区示例构建，但精简后的 Pages 站点只包含 `rustflash.wasm` 和 `flex_designer.wasm`。
 
 ## 目录结构
 
@@ -209,7 +199,7 @@ Copy-Item target\wasm32-unknown-unknown\release\rustflash_flex_demos.wasm web\fl
 │   ├── flex-hello/            # Flex HelloWorld WASM 示例
 │   ├── flex-demos/            # Flexlib 示例 WASM
 │   └── scratch/               # Scratch 2.0 运行时、编辑器、项目读写与 SVG 工具
-├── web/                       # 静态页面、预编译 WASM、示例和字体
+├── web/                       # 精简 Pages 站点：导航、Speedy 播放器、FlexUI 设计器
 ├── server/                    # FlexUI Designer 项目 API/静态服务器（SQLite）
 ├── extensions/vscode-flexui/  # VS Code 可视化编辑器扩展
 ├── templates/                 # `new-rustflash-app` 项目生成器与模板

@@ -91,18 +91,15 @@ Then open:
 
 | Page | What to try |
 | --- | --- |
-| `http://localhost:8000/` | SWF player — pick a sample or drop in a `.swf` |
-| `http://localhost:8000/FlexDemo.html` | Rust-native Flex HelloWorld |
-| `http://localhost:8000/FlexDemos.html` | Flexlib demo browser (`?sample=0` selects a page) |
+| `http://localhost:8000/` | Navigation page with screenshots linking to both demos |
+| `http://localhost:8000/speedy.html` | Speedy SWF animation (`c_speedy.swf`) |
 | `http://localhost:8000/flex_designer.html` | Visual FlexUI/MXML designer |
-| `http://localhost:8000/scratch.html` | Scratch 2.0 stage player |
-| `http://localhost:8000/editor.html` | Scratch block editor |
 
-You can also use VS Code Live Server or any static file server. `file://` embedded assets provide an offline fallback, but HTTP is recommended for loading WASM, samples, and fonts.
+You can also use VS Code Live Server or any static file server. The slim `web/` site contains only the Speedy animation and FlexUI designer demos to keep page payloads small.
 
-### SWF player controls
+### Speedy player controls
 
-- Pick a sample from the **Samples** menu, or click **Open file…** / drop a `.swf` onto the page.
+- `speedy.html` loads `samples/c_speedy.swf` automatically, and you can also click **Open file…** / drop a `.swf` onto the page.
 - `Space`: play/pause. `→`: advance one frame. `R`: restart.
 - Mouse clicks, dragging, scrolling, text editing, IME, and the Trace log panel are supported.
 - Antialiasing and four scale modes are available: Show All, No Border, Exact Fit, No Scale.
@@ -112,13 +109,10 @@ Common URL parameters:
 
 | Parameter | Purpose |
 | --- | --- |
-| `?sample=c_test.swf` | Load a bundled sample at startup |
 | `?gpu=0` | Force CPU Canvas2D rendering |
 | `?gpu=1` | Force WebGL2 rendering |
 | `?aa=0` | Disable antialiasing by default |
 | `?scale=0` – `?scale=3` | Set the initial scale mode |
-
-Flex pages accept `?no-gpu` to force CPU rendering; `FlexDemos.html?sample=0` selects the initial demo page.
 
 ## MXML and FlexUI workflow
 
@@ -177,20 +171,16 @@ cargo run -p rustflash-flex --example tweener_demo
 Windows PowerShell examples (use `cp` on Git Bash/Linux/macOS):
 
 ```powershell
-# SWF player
+# SWF player / Speedy demo
 cargo build --release -p rustflash-player --target wasm32-unknown-unknown
 Copy-Item target\wasm32-unknown-unknown\release\rustflash_player.wasm web\rustflash.wasm
 
-# Flex HelloWorld
-cargo build --release -p rustflash-flex-hello --target wasm32-unknown-unknown
-Copy-Item target\wasm32-unknown-unknown\release\rustflash_flex_hello.wasm web\flex_hello.wasm
-
-# Flexlib demos
-cargo build --release -p rustflash-flex-demos --target wasm32-unknown-unknown
-Copy-Item target\wasm32-unknown-unknown\release\rustflash_flex_demos.wasm web\flex_demos.wasm
+# FlexUI / MXML designer
+cargo build --release -p rustflash-flex-designer --target wasm32-unknown-unknown
+Copy-Item target\wasm32-unknown-unknown\release\rustflash_flex_designer.wasm web\flex_designer.wasm
 ```
 
-After changing Rust sources, rebuild and replace the matching `web/*.wasm` files.
+After changing Rust sources, rebuild and replace the matching `web/*.wasm` files. The `flex-hello` and `flex-demos` crates are still buildable workspace examples, but the slim Pages site only ships `rustflash.wasm` and `flex_designer.wasm`.
 
 ## Repository layout
 
@@ -209,7 +199,7 @@ After changing Rust sources, rebuild and replace the matching `web/*.wasm` files
 │   ├── flex-hello/            # Flex HelloWorld WASM example
 │   ├── flex-demos/            # Flexlib demos WASM example
 │   └── scratch/               # Scratch 2.0 runtime, editor, project I/O and SVG tools
-├── web/                       # Static pages, prebuilt WASM, samples and fonts
+├── web/                       # Slim Pages site: navigation, Speedy player, FlexUI designer
 ├── server/                    # FlexUI Designer project API/static server (SQLite)
 ├── extensions/vscode-flexui/  # VS Code visual editor extension
 ├── templates/                 # `new-rustflash-app` project generator and template

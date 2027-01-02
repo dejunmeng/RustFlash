@@ -4,87 +4,136 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Cache-Control" content="no-store">
-<meta http-equiv="Pragma" content="no-cache">
-<title>RustFlash · SWF Player (Rust → WASM)</title>
-<link rel="stylesheet" href="style.css">
+<title>RustFlash · Demos</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0f1218;
+    --panel: #171c26;
+    --border: #2a3344;
+    --text: #e6ecf5;
+    --muted: #8a97ad;
+    --accent: #ff8f66;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; }
+  body {
+    background: radial-gradient(1200px 600px at 50% -10%, #1b2434 0%, var(--bg) 60%);
+    color: var(--text);
+    font-family: ui-sans-serif, system-ui, "Segoe UI", "Microsoft YaHei", sans-serif;
+    padding: 48px 24px 56px;
+  }
+  main { max-width: 1080px; margin: 0 auto; }
+  header { text-align: center; margin-bottom: 40px; }
+  h1 { margin: 0 0 10px; font-size: clamp(28px, 4vw, 42px); letter-spacing: -0.02em; }
+  h1 span { color: var(--accent); }
+  .subtitle { margin: 0 auto; max-width: 680px; color: var(--muted); font-size: 15px; line-height: 1.7; }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 24px;
+  }
+  .card {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    background: var(--panel);
+    color: inherit;
+    text-decoration: none;
+    box-shadow: 0 18px 50px rgba(0, 0, 0, 0.28);
+    transition: transform 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+  }
+  .card:hover, .card:focus-visible {
+    transform: translateY(-4px);
+    border-color: var(--accent);
+    box-shadow: 0 22px 60px rgba(0, 0, 0, 0.42);
+    outline: none;
+  }
+  .shot {
+    aspect-ratio: 16 / 10;
+    overflow: hidden;
+    background: #0b0e13;
+    border-bottom: 1px solid var(--border);
+  }
+  .shot img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: top center;
+    transition: transform 240ms ease;
+  }
+  .card:hover .shot img { transform: scale(1.025); }
+  .card-body { padding: 20px 22px 22px; }
+  .card h2 { margin: 0 0 8px; font-size: 21px; }
+  .card p { margin: 0 0 16px; color: var(--muted); font-size: 14px; line-height: 1.65; }
+  .tags { display: flex; flex-wrap: wrap; gap: 8px; }
+  .tag {
+    padding: 4px 10px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    color: #b9c5d8;
+    font-size: 12px;
+    background: rgba(255, 255, 255, 0.025);
+  }
+  .open-hint { margin-top: 16px; color: var(--accent); font-size: 13px; font-weight: 600; }
+  footer { margin-top: 34px; text-align: center; color: var(--muted); font-size: 13px; }
+  footer a { color: #b9c5d8; text-decoration: none; border-bottom: 1px solid transparent; }
+  footer a:hover { color: var(--accent); border-bottom-color: currentColor; }
+  @media (max-width: 760px) {
+    body { padding: 32px 16px 40px; }
+    .grid { grid-template-columns: 1fr; }
+  }
+</style>
 </head>
 <body>
-<header class="topbar">
-  <div class="brand"><span class="logo">▶</span> RustFlash <small>Rust → WebAssembly · Flash 3/4 Player <span id="buildTag" class="build-tag"></span></small></div>
-  <div class="toolbar">
-    <label class="field">示例
-      <select id="sampleSelect"><option value="">— 选择 SWF —</option></select>
-    </label>
-    <button id="openBtn" class="btn" title="打开本地 .swf">打开文件…</button>
-    <input id="fileInput" type="file" accept=".swf" hidden>
-    <button id="fontBtn" class="btn" title="加载外部字体 SWF 资源（如 华文仿宋.swf）">字体资源…</button>
-    <input id="fontInput" type="file" accept=".swf" multiple hidden>
-    <span class="sep"></span>
-    <button id="playBtn" class="btn primary" disabled>▶ 播放</button>
-    <button id="stepBtn" class="btn" disabled title="单步前进一帧">⏭ 单步</button>
-    <button id="restartBtn" class="btn" disabled title="回到第 0 帧">↺ 重播</button>
-    <span class="sep"></span>
-    <label class="field"><input id="aaCheck" type="checkbox" checked> 抗锯齿</label>
-    <label class="field">缩放
-      <select id="scaleSelect">
-        <option value="0">Show All</option>
-        <option value="1">No Border</option>
-        <option value="2">Exact Fit</option>
-        <option value="3">No Scale (100%)</option>
-      </select>
-    </label>
-    <button id="seekBack" class="btn icon" disabled title="上一帧">◀</button>
-    <button id="seekFwd" class="btn icon" disabled title="下一帧">▶</button>
-  </div>
-</header>
+<main>
+  <header>
+    <h1><span>RustFlash</span> Demos</h1>
+    <p class="subtitle">Rust 实现的 Flash/Flex 运行时与工具链精选演示：一个 SWF 高速动画播放器，以及 RustFlex FlexUI / MXML 可视化设计器。</p>
+  </header>
 
-<main class="stage-wrap" id="stageWrap">
-  <div class="stage" id="stage">
-    <canvas id="canvas" width="512" height="512"></canvas>
-    <div class="empty" id="emptyHint">
-      <div class="empty-card">
-        <h2>RustFlash</h2>
-        <p>用 Rust 重写的 Flash 3/4 播放器，编译为 WebAssembly。</p>
-        <p>从上方选择一个示例 SWF，或把 <code>.swf</code> 文件拖到这里。</p>
-        <div class="shortcuts">拖动/滚轮/点击：鼠标与文本编辑 · 空格：播放/暂停 · →：单步 · R：重播</div>
+  <section class="grid" aria-label="Demos">
+    <a class="card" href="speedy.html">
+      <div class="shot">
+        <img src="screenshots/speedy.png" width="1280" height="800" alt="RustFlash 播放 c_speedy.swf 高速动画">
       </div>
-    </div>
-    <div class="drop-overlay" id="dropOverlay">松开鼠标加载 SWF</div>
-  </div>
-</main>
+      <div class="card-body">
+        <h2>Speedy 动画播放器</h2>
+        <p>Rust → WebAssembly 实现的 SWF 播放器，支持 CPU Canvas2D 与 WebGL2 GPU 双渲染路径。点击体验 <code>c_speedy.swf</code> 高速 30fps 动画。</p>
+        <div class="tags">
+          <span class="tag">SWF</span>
+          <span class="tag">AVM</span>
+          <span class="tag">WebGL2 / Canvas2D</span>
+          <span class="tag">WebAssembly</span>
+        </div>
+        <div class="open-hint">打开 Speedy 动画 →</div>
+      </div>
+    </a>
 
-<footer class="statusbar">
-  <div class="status-left">
-    <span id="fileInfo" class="pill">未加载</span>
-    <span id="frameInfo" class="pill">帧 -/-</span>
-    <span id="movieInfo" class="pill">舞台 -</span>
-    <span id="perfInfo" class="pill">渲染 - ms</span>
-    <span id="stateInfo" class="pill">空闲</span>
-  </div>
-  <div class="status-right">
-    <button id="logToggle" class="btn small">Trace 日志 <span id="logCount" class="badge">0</span></button>
-  </div>
-</footer>
-<section class="log-panel" id="logPanel" hidden>
-  <pre id="logOutput"></pre>
-  <button id="logClear" class="btn small">清空</button>
-</section>
-<div id="toast" class="toast" hidden></div>
-<script>
-// Asset loader with cache busting. On localhost/Live Server every page load
-// gets a fresh ?v= so stale cached app.js / wasm can never stick; on file://
-// the self-contained embed.js is also loaded. On a deployed host a static
-// build stamp is used.
-(function () {
-  var localHost = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
-  var isFile = location.protocol === 'file:';
-  var v = isFile ? '' : (localHost ? String(Date.now()) : '20261220-4');
-  window.RUSTFLASH_BUILD = v || 'file';
-  // document.write keeps execution order synchronous during parsing: embed.js
-  // must finish before app.js on file:// (dynamic scripts default to async).
-  if (isFile) document.write('<script src="embed.js"><\/script>');
-  document.write('<script src="' + (v ? 'app.js?v=' + v : 'app.js') + '"><\/script>');
-})();
-</script>
+    <a class="card" href="flex_designer.html">
+      <div class="shot">
+        <img src="screenshots/designer.png" width="1280" height="800" alt="RustFlash FlexUI 可视化设计器界面">
+      </div>
+      <div class="card-body">
+        <h2>FlexUI / MXML 可视化设计器</h2>
+        <p>拖拽 117 个 FlexLib/MX 组件进行可视化布局，编辑属性并生成 MXML，同时输出可编译的 Rust <code>typed_ui</code> 代码。</p>
+        <div class="tags">
+          <span class="tag">MXML</span>
+          <span class="tag">FlexUI</span>
+          <span class="tag">Visual Designer</span>
+          <span class="tag">Rust Codegen</span>
+        </div>
+        <div class="open-hint">打开设计器 →</div>
+      </div>
+    </a>
+  </section>
+
+  <footer>
+    RustFlash · <a href="https://github.com/dejunmeng/RustFlash" rel="noopener">github.com/dejunmeng/RustFlash</a>
+  </footer>
+</main>
 </body>
 </html>

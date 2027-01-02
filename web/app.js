@@ -3,26 +3,8 @@
   'use strict';
 
   const SAMPLES = [
-    ['c_MotionPath.swf', 'c_MotionPath — 运动路径/精灵'],
     ['c_speedy.swf', 'c_speedy — 高速动画 30fps'],
-    ['c_test.swf', 'c_test — 综合动画 (369 帧)'],
-    ['c_url.swf', 'c_url — 形状/渐变/描边'],
-    ['c_Text.swf', 'c_Text — 单行文本/字体'],
-    ['c_Text2.swf', 'c_Text2 — 单行 EditText (回车不换行)'],
-    ['_edit_multiline.swf', '_edit_multiline — 多行 EditText (回车/中文输入)'],
-    ['c_mp3.swf', 'c_mp3 — MP3 声音'],
-    ['c_pcm.swf', 'c_pcm — PCM 声音'],
-    ['a1_stream.swf', 'a1_stream — 流式 MP3 声音 (2750 帧)'],
-    ['raster_test.swf', 'raster_test — 曲线+直线'],
-    ['raster_curve.swf', 'raster_curve — 曲线'],
-    ['raster_rect.swf', 'raster_rect — 矩形'],
-    ['raster_hline.swf', 'raster_hline — 水平线'],
-    ['raster_vline.swf', 'raster_vline — 垂直线'],
-    ['raster_test_bg.swf', 'raster_test_bg — 背景色'],
-    ['blend_modes.swf', 'blend_modes — 12 种混合模式'],
-    ['filter_modes.swf', 'filter_modes — 12 种显示滤镜'],
   ];
-
   const $ = (id) => document.getElementById(id);
   // Visible build marker so a stale cached app.js is immediately obvious.
   (function showBuild() {
@@ -2525,7 +2507,7 @@ void main() { outColor = vec4(0.0); }`;
     requestAnimationFrame(loop);
     // Load the Chinese default font once so device-font EditText fields
     // (c_Text/c_Text2) can render CJK input through glyph fallback.
-    const sm = query.get('sample');
+    const sm = query.get('sample') || 'c_speedy.swf';
     const embedded = window.RUSTFLASH_EMBED && window.RUSTFLASH_EMBED.samples;
     if (sm && (SAMPLES.some(([f]) => f === sm) || (embedded && embedded[sm]))) {
       if (SAMPLES.some(([f]) => f === sm)) $('sampleSelect').value = sm;
