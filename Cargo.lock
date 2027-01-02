@@ -261,6 +261,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rust-mxmlc"
+version = "0.1.0"
+dependencies = [
+ "rustflash-flex",
+]
+
+[[package]]
 name = "rustflash"
 version = "0.1.0"
 dependencies = [
@@ -302,6 +309,14 @@ dependencies = [
 name = "rustflash-flex-demos"
 version = "0.1.0"
 dependencies = [
+ "rustflash-flex",
+]
+
+[[package]]
+name = "rustflash-flex-designer"
+version = "0.1.0"
+dependencies = [
+ "rust-mxmlc",
  "rustflash-flex",
 ]
 

@@ -1,4 +1,5 @@
 //! MXML/CSS markup front-end for Rust-native Flex components.
+pub mod catalog;
 pub mod css;
 pub mod mxml;
 pub mod xml;

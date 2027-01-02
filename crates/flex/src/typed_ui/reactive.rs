@@ -95,6 +95,12 @@ pub type BindingId = usize;
 pub(crate) trait BindingOps<State> {
     /// Apply the selected value to its keyed node and return that node ID.
     fn poll(&mut self, state: &State, root: &mut UiRoot) -> Option<NodeId>;
+
+    /// Bits of the caller-defined state field mask that trigger this binding.
+    /// `u64::MAX` means always poll (the default `Program::bind` behavior).
+    fn trigger_mask(&self) -> u64 {
+        u64::MAX
+    }
 }
 
 pub(crate) struct SelectorBinding<State, T>
@@ -105,13 +111,15 @@ where
     signal: Signal<State, T>,
     apply: Box<dyn Fn(&mut UiRoot, NodeId, &T)>,
     applied_node: Option<NodeId>,
+    trigger_mask: u64,
 }
 
 impl<State, T> SelectorBinding<State, T>
 where
     T: PartialEq + Clone + 'static,
 {
-    pub(crate) fn new(
+    pub(crate) fn new_with_mask(
+        trigger_mask: u64,
         key: impl Into<String>,
         state: &State,
         selector: Selector<State, T>,
@@ -122,6 +130,7 @@ where
             signal: Signal::new(state, selector),
             apply: Box::new(apply),
             applied_node: None,
+            trigger_mask,
         }
     }
 
@@ -139,7 +148,15 @@ where
 {
     fn poll(&mut self, state: &State, root: &mut UiRoot) -> Option<NodeId> {
         let changed = self.signal.update(state);
-        let node = Self::node_for_key(root, &self.key);
+        // Fast path: the retained node normally keeps its NodeId across
+        // reconciliations. Checking it first avoids scanning the whole arena
+        // on every reactive poll while still recovering after keyed moves.
+        let node = self.applied_node
+            .filter(|id| {
+                root.tree.is_alive(*id)
+                    && root.tree.node(*id).key.as_deref() == Some(self.key.as_str())
+            })
+            .or_else(|| Self::node_for_key(root, &self.key));
         if node != self.applied_node {
             // A keyed node may have been removed and later recreated. Apply
             // the current value again even when the selected scalar is equal.
@@ -161,5 +178,9 @@ where
         );
         self.applied_node = Some(node);
         Some(node)
+    }
+
+    fn trigger_mask(&self) -> u64 {
+        self.trigger_mask
     }
 }

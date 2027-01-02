@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use crate::core::{
     BoxDirection, Color, HAlign, NodeId, StyleValue, UiRoot, VAlign,
 };
-use crate::mx::containers::{Canvas, FlexBox, FormItem, HBox, Panel, Tile, TitleWindow, VBox, ViewStack};
+use crate::mx::containers::{ApplicationControlBar, Canvas, FlexBox, FormItem, HBox, Panel, Tile, TitleWindow, VBox, ViewStack};
 use crate::mx::core::{Application, Container, UIComponent};
 use crate::mx::controls::{Button, Chart, CheckBox, ColorPicker, ComboBox, DataGrid, Image, Label, Legend, List, NumericStepper, RadioButton, Text, TextInput, ToggleButtonBar};
 
@@ -31,6 +31,9 @@ const STYLE_KEYS: &[&str] = &[
     "fontStyle",
     "backgroundAlpha",
     "cornerRadius",
+    "headerHeight",
+    "showCloseButton",
+    "icon",
     "borderStyle",
     "borderColor",
     "horizontalScrollPolicy",
@@ -39,9 +42,50 @@ const STYLE_KEYS: &[&str] = &[
     "verticalAlign",
 ];
 
+/// Spark（Flex 4）标签本地名 → 类名（`s:` / `spark:` 前缀）。
+fn map_spark_tag(local: &str) -> Option<String> {
+    let class = match local {
+        "Group" | "HGroup" | "VGroup" | "SkinnableContainer" | "SkinnableDataContainer"
+        | "BorderContainer" | "Panel" | "TitleWindow" | "NavigatorContent" | "DataGroup"
+        | "TileGroup" | "Form" | "FormItem" | "FormHeading" | "Application" | "Scroller"
+        | "ButtonBar" | "Label" | "RichText" | "RichEditableText" | "TextInput" | "TextArea"
+        | "Button" | "ToggleButton" | "ButtonBarButton" | "CheckBox" | "RadioButton"
+        | "CalloutButton" | "NumericStepper" | "Spinner" | "List" | "DropDownList"
+        | "ComboBox" | "HSlider" | "VSlider" => format!("spark.components.{local}"),
+        "Rect" | "Ellipse" | "Line" | "Path" | "Graphic" => {
+            format!("spark.primitives.{local}")
+        }
+        "BasicLayout" | "VerticalLayout" | "HorizontalLayout" | "TileLayout" | "FormLayout"
+        | "ConstraintLayout" => format!("spark.layouts.{local}"),
+        "Fade" | "Move" | "Move3D" | "Resize" | "Scale" | "Scale3D" | "Rotate" | "Rotate3D"
+        | "Wipe" | "CrossFade" | "Animate" | "AnimateColor" | "AnimateProperty" | "SetAction"
+        | "AddAction" | "RemoveAction" | "Parallel" | "Sequence" => {
+            format!("spark.effects.{local}")
+        }
+        _ => return None,
+    };
+    Some(class)
+}
+
+fn parse_hex_color(s: &str) -> Option<u32> {
+    let t = s.trim().trim_start_matches('#').trim_start_matches("0x");
+    if t.is_empty() {
+        return None;
+    }
+    let v = u32::from_str_radix(t, 16).ok()?;
+    if t.len() <= 6 {
+        Some(0xFF00_0000 | v)
+    } else {
+        Some(v)
+    }
+}
+
 fn map_tag(tag: &str) -> Option<String> {
     let local = tag.rsplit(':').next().unwrap_or(tag);
     let prefix = tag.split_once(':').map(|(p, _)| p).unwrap_or("mx");
+    if let Some(entry) = super::catalog::find_exact(tag) {
+        return Some(entry.class_name.to_string());
+    }
     if !tag.contains(':') {
         match local {
             "CanvasButtonAccordionHeader" => return Some("flexlib.controls.CanvasButtonAccordionHeader".into()),
@@ -50,52 +94,19 @@ fn map_tag(tag: &str) -> Option<String> {
         }
     }
     match (prefix, local) {
+        ("s", local) | ("spark", local) => return map_spark_tag(local),
         ("mx", "Application") => Some("mx.core.Application".into()),
         ("mx", "UIComponent") => Some("mx.core.UIComponent".into()),
         ("mx", "Container") => Some("mx.core.Container".into()),
-        ("mx", "Label") => Some("mx.controls.Label".into()),
-        ("mx", "Button") => Some("mx.controls.Button".into()),
-        ("mx", "Canvas") => Some("mx.containers.Canvas".into()),
-        ("mx", "VBox") => Some("mx.containers.VBox".into()),
-        ("mx", "HBox") => Some("mx.containers.HBox".into()),
-        ("mx", "Panel") => Some("mx.containers.Panel".into()),
-        ("mx", "Form") => Some("mx.containers.Form".into()),
-        ("mx", "FormItem") => Some("mx.containers.FormItem".into()),
-        ("mx", "Box") => Some("mx.containers.Box".into()),
-        ("mx", "TitleWindow") => Some("mx.containers.TitleWindow".into()),
         ("mx", "ControlBar") => Some("mx.containers.ControlBar".into()),
         ("mx", "ApplicationControlBar") => Some("mx.containers.ApplicationControlBar".into()),
-        ("mx", "ViewStack") => Some("mx.containers.ViewStack".into()),
-        ("mx", "TextInput") => Some("mx.controls.TextInput".into()),
-        ("mx", "TextArea") => Some("mx.controls.TextArea".into()),
-        ("mx", "Image") => Some("mx.controls.Image".into()),
-        ("mx", "Spacer") => Some("mx.controls.Spacer".into()),
-        ("mx", "CheckBox") => Some("mx.controls.CheckBox".into()),
-        ("mx", "RadioButton") => Some("mx.controls.RadioButton".into()),
-        ("mx", "NumericStepper") => Some("mx.controls.NumericStepper".into()),
-        ("mx", "ComboBox") => Some("mx.controls.ComboBox".into()),
-        ("mx", "ColorPicker") => Some("mx.controls.ColorPicker".into()),
-        ("mx", "ToggleButtonBar") => Some("mx.controls.ToggleButtonBar".into()),
-        ("mx", "Text") => Some("mx.controls.Text".into()),
-        ("mx", "VRule") => Some("mx.controls.VRule".into()),
-        ("mx", "Tile") => Some("mx.containers.Tile".into()),
-        ("mx", "List") => Some("mx.controls.List".into()),
-        ("mx", "DataGrid") => Some("mx.controls.DataGrid".into()),
         ("mx", "LineChart") => Some("mx.charts.LineChart".into()),
         ("mx", "ColumnChart") => Some("mx.charts.ColumnChart".into()),
         ("mx", "PieChart") => Some("mx.charts.PieChart".into()),
         ("mx", "CartesianChart") => Some("mx.charts.CartesianChart".into()),
-        ("mx", "Legend") => Some("mx.charts.Legend".into()),
-        ("flexlib", "TreeGrid") => Some("flexlib.controls.TreeGrid".into()),
         ("flexlib", "TreeGridColumn") => Some("flexlib.controls.TreeGridColumn".into()),
-        ("flexlib", "ConvertibleTreeList") => Some("flexlib.containers.ConvertibleTreeList".into()),
-        ("flexlib", "SuperTabNavigator") => Some("flexlib.containers.SuperTabNavigator".into()),
         ("flexlib", "SuperTabBar") => Some("flexlib.controls.SuperTabBar".into()),
         ("flexlib", "SuperTab") => Some("flexlib.containers.SuperTab".into()),
-        ("flexlib", "MDIWindow") => Some("flexlib.containers.MDIWindow".into()),
-        ("flexlib", "MDICanvas") => Some("flexlib.containers.MDICanvas".into()),
-        ("flexlib", "Fire") => Some("flexlib.controls.Fire".into()),
-        ("flexlib", "PopUpToolBar") => Some("flexlib.containers.PopUpToolBar".into()),
         ("flexlib", "HorizontalAxisDataSelector") => Some("flexlib.charts.HorizontalAxisDataSelector".into()),
         ("iconloader", "IconLoader") => Some("flexlib.controls.IconLoader".into()),
         ("ui", _) | ("ac", _) | ("local", _) => Some("mx.core.UIComponent".into()),
@@ -103,19 +114,9 @@ fn map_tag(tag: &str) -> Option<String> {
         ("flexlib", "Timeline") => Some("flexlib.scheduling.Timeline".into()),
         ("flexlib", "SimpleScheduleEntry") => Some("flexlib.scheduling.scheduleClasses.SimpleScheduleEntry".into()),
 
-        ("flexlib", "CanvasButton") => Some("flexlib.controls.CanvasButton".into()),
-        ("flexlib", "WindowShade") => Some("flexlib.containers.WindowShade".into()),
-        ("flexlib", "FlowBox") => Some("flexlib.containers.FlowBox".into()),
-        ("flexlib", "FlowContainer") => Some("flexlib.containers.FlowContainer".into()),
-        ("flexlib", "PromptingTextInput") => Some("flexlib.controls.PromptingTextInput".into()),
-        ("flexlib", "PromptingTextArea") => Some("flexlib.controls.PromptingTextArea".into()),
-        ("flexlib", "Base64Image") => Some("flexlib.controls.Base64Image".into()),
         ("flexlib", "ImageMap") => Some("flexlib.controls.ImageMap".into()),
         ("flexlib", "AdvancedForm") => Some("flexlib.containers.AdvancedForm".into()),
-        ("flexlib", "Highlighter") => Some("flexlib.controls.Highlighter".into()),
         ("flexlib", "VerticalMenuBar") => Some("flexlib.controls.VerticalMenuBar".into()),
-        ("flexlib", "HSlider") => Some("flexlib.controls.HSlider".into()),
-        ("flexlib", "VSlider") => Some("flexlib.controls.VSlider".into()),
         ("mx", "HSlider") => Some("flexlib.controls.HSlider".into()),
         ("mx", "VSlider") => Some("flexlib.controls.VSlider".into()),
         ("mx", "MenuBar") => Some("flexlib.controls.ScrollableMenuBar".into()),
@@ -126,11 +127,8 @@ fn map_tag(tag: &str) -> Option<String> {
         ("flexlib", "ScrollableMenuBar") => Some("flexlib.controls.ScrollableMenuBar".into()),
         ("flexlib", "PopUpMenuButtonBase") => Some("flexlib.baseClasses.PopUpMenuButtonBase".into()),
         ("mx", "Accordion") => Some("flexlib.containers.VAccordion".into()),
-        ("flexlib", "HAccordion") => Some("flexlib.containers.HAccordion".into()),
-        ("flexlib", "VAccordion") => Some("flexlib.containers.VAccordion".into()),
         ("flexlib", "AccordionHeader") => Some("flexlib.controls.AccordionHeader".into()),
         ("flexlib", "CanvasButtonAccordionHeader") => Some("flexlib.controls.CanvasButtonAccordionHeader".into()),
-        ("flexlib", "Docker") => Some("flexlib.containers.Docker".into()),
         ("flexlib", "DockableToolBar") => Some("flexlib.controls.DockableToolBar".into()),
         ("flexlib", "DragScrollingCanvas") => Some("flexlib.controls.DragScrollingCanvas".into()),
         ("flexlib", "ButtonScrollingCanvas") => Some("flexlib.controls.ButtonScrollingCanvas".into()),
@@ -189,7 +187,7 @@ fn resolve_value(raw: &str, vars: &HashMap<String, String>) -> String {
 
 fn is_meta_tag(tag: &str) -> bool {
     let local = tag.rsplit(':').next().unwrap_or(tag);
-    matches!(local, "Script" | "Style" | "Metadata" | "Declarations")
+    matches!(local, "Rust" | "Script" | "Style" | "Metadata" | "Declarations")
 }
 
 fn is_inline_decl(tag: &str) -> bool {
@@ -200,14 +198,14 @@ fn is_inline_decl(tag: &str) -> bool {
             | "XML" | "XMLList" | "dataProvider" | "columns" | "source" | "items" | "fill" | "htmlText" | "area" | "map" | "series" | "LineSeries" | "ColumnSeries" | "PieSeries" | "horizontalAxis" | "verticalAxis" | "horizontalAxisRenderers" | "verticalAxisRenderers" | "AxisRenderer" | "CategoryAxis" | "LinearAxis" | "DateTimeAxis" | "annotationElements" | "backgroundElements" | "calloutStroke" | "radialStroke" | "stroke" | "GridLines" | "verticalStroke" | "horizontalFill" | "horizontalAlternateFill"
             | "filters" | "states" | "transitions" | "effect" | "effectStart" | "effectEnd"
             | "layout" | "Move" | "Fade" | "Resize" | "Parallel" | "Tween" | "WipeDown" | "SolidColor"
-            | "Stroke" | "DataGridColumn" | "TreeGridColumn" | "RadioButtonGroup" | "Validator"
-            | "DateFormatter" | "HTTPService" | "Repeater" | "Script" | "Style" | "Metadata" | "Declarations"
+            | "Stroke" | "DataGridColumn" | "TreeGridColumn" | "Validator"
+            | "DateFormatter" | "request" | "operation" | "arguments" | "Rust" | "Script" | "Style" | "Metadata" | "Declarations"
     )
 }
 
 fn collect_meta(node: &XmlNode, scripts: &mut String, styles_css: &mut String) {
     let local = node.local_name();
-    if local == "Script" {
+    if local == "Rust" || local == "Script" {
         scripts.push_str(&node.text);
         scripts.push('\n');
         return;
@@ -228,6 +226,12 @@ fn parse_percent(v: &str) -> Option<f32> {
 
 fn parse_number(v: &str) -> Option<f32> {
     v.trim().parse::<f32>().ok()
+}
+
+fn trim_list(v: &str) -> &str {
+    let t = v.trim();
+    let t = t.strip_prefix('[').unwrap_or(t);
+    t.strip_suffix(']').unwrap_or(t).trim()
 }
 
 fn mount_component(root: &mut UiRoot, class_name: &str, parent: Option<NodeId>) -> NodeId {
@@ -258,6 +262,119 @@ fn collect_menu_items(xml: &XmlNode, data_provider: Option<&str>, vars: &HashMap
     Vec::new()
 }
 
+
+fn chart_cells(node: &XmlNode) -> Vec<String> {
+    let mut cells = Vec::new();
+    for c in &node.children {
+        let v = c
+            .attr("value")
+            .or_else(|| c.attr("label"))
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| c.text.trim().to_string());
+        if !v.is_empty() {
+            cells.push(v);
+        }
+    }
+    if cells.is_empty() {
+        if let Some(v) = node.attr("value").or_else(|| node.attr("label")) {
+            if !v.trim().is_empty() {
+                cells.push(v.trim().to_string());
+            }
+        }
+    }
+    if cells.is_empty() && !node.text.trim().is_empty() {
+        cells.push(node.text.trim().to_string());
+    }
+    cells
+}
+
+fn collect_chart_rows(xml: &XmlNode, data_provider: Option<&str>, vars: &HashMap<String, String>) -> Vec<Vec<String>> {
+    // 1) <mx:dataProvider><mx:Object>...</mx:Object>...</mx:dataProvider>
+    if let Some(dp) = xml.children.iter().find(|c| c.local_name() == "dataProvider") {
+        let mut rows = Vec::new();
+        for item in &dp.children {
+            let cells = chart_cells(item);
+            if !cells.is_empty() {
+                rows.push(cells);
+            }
+        }
+        if !rows.is_empty() {
+            return rows;
+        }
+    }
+    // 2) dataProvider="[10,20,30]" / "{arr}" / 变量
+    if let Some(dp) = data_provider {
+        let mut t = resolve_value(dp, vars);
+        t = t.trim().to_string();
+        if t.starts_with('{') && t.ends_with('}') {
+            let key = t[1..t.len() - 1].trim().to_string();
+            if let Some(v) = vars.get(&key) {
+                t = v.clone();
+            }
+        }
+        if t.starts_with('[') && t.ends_with(']') {
+            let inner = t.trim_start_matches('[').trim_end_matches(']');
+            let mut rows = Vec::new();
+            for item in inner.split(',') {
+                let cell = item.trim().trim_matches(|ch| ch == '\'' || ch == '"').to_string();
+                if !cell.is_empty() {
+                    rows.push(vec![cell]);
+                }
+            }
+            if !rows.is_empty() {
+                return rows;
+            }
+        }
+        // 纯变量/CSV：按逗号切分为单列行
+        let items: Vec<Vec<String>> = t
+            .split(',')
+            .map(|x| x.trim().trim_matches(|ch| ch == '\'' || ch == '"').to_string())
+            .filter(|x| !x.is_empty())
+            .map(|x| vec![x])
+            .collect();
+        if !items.is_empty() {
+            return items;
+        }
+    }
+    Vec::new()
+}
+
+fn collect_chart_series(xml: &XmlNode) -> Vec<crate::mx::controls::ChartSeriesSpec> {
+    let mut specs = Vec::new();
+    let mut visit = |node: &XmlNode| {
+        let local = node.local_name();
+        if local.ends_with("Series") || local == "series" {
+            if local == "series" {
+                return;
+            }
+            let field = node
+                .attr("yField")
+                .or_else(|| node.attr("field"))
+                .or_else(|| node.attr("xField"))
+                .unwrap_or("")
+                .to_string();
+            let name = node
+                .attr("name")
+                .or_else(|| node.attr("yField"))
+                .or_else(|| node.attr("field"))
+                .unwrap_or("Series")
+                .to_string();
+            let color = node.attr("color").and_then(Color::parse).map(|c| c.to_argb() & 0x00FF_FFFF);
+            specs.push(crate::mx::controls::ChartSeriesSpec { name, field, color });
+        }
+    };
+    for child in &xml.children {
+        if child.local_name() == "series" {
+            for s in &child.children {
+                visit(s);
+            }
+        } else if child.local_name().ends_with("Series") {
+            visit(child);
+        }
+    }
+    specs
+}
+
 fn apply_slider_props(base: &mut crate::flexlib::SliderBase, xml: &XmlNode, vars: &HashMap<String, String>) {
     let get = |name: &str| xml.attr(name).map(|v| resolve_value(v, vars));
     if let Some(v) = get("minimum").and_then(|v| v.parse::<f32>().ok()) { base.minimum = v; }
@@ -265,6 +382,755 @@ fn apply_slider_props(base: &mut crate::flexlib::SliderBase, xml: &XmlNode, vars
     if let Some(v) = get("value").and_then(|v| v.parse::<f32>().ok()) { base.value = v; }
     if let Some(v) = get("snapInterval").and_then(|v| v.parse::<f32>().ok()) { base.snap_interval = v; }
     if let Some(v) = get("enabled") { base.enabled = v != "false"; }
+}
+
+
+
+/// 解析 `<mx:states>` / `<s:states>` 下的状态与覆盖。
+fn collect_states(xml: &XmlNode) -> Vec<crate::mx::states::State> {
+    let mut out = Vec::new();
+    for container in xml
+        .children
+        .iter()
+        .filter(|c| c.local_name() == "states")
+    {
+        for st in &container.children {
+            let name = st.attr("name").unwrap_or("default");
+            let mut state = crate::mx::states::State::new(name);
+            if let Some(b) = st.attr("basedOn") {
+                state.based_on = Some(b.to_string());
+            }
+            for ov in &st.children {
+                let target = ov.attr("target").map(|s| s.to_string());
+                let name_attr = ov.attr("name").unwrap_or("").to_string();
+                let value = ov.attr("value").unwrap_or("").to_string();
+                let kind = match ov.local_name() {
+                    "SetProperty" => crate::mx::states::OverrideKind::SetProperty {
+                        name: name_attr,
+                        value,
+                    },
+                    "SetStyle" => crate::mx::states::OverrideKind::SetStyle {
+                        name: name_attr,
+                        value,
+                    },
+                    "SetEventHandler" => crate::mx::states::OverrideKind::SetEventHandler {
+                        name: name_attr,
+                        handler: ov.attr("handler").unwrap_or("").to_string(),
+                    },
+                    "AddChild" => crate::mx::states::OverrideKind::AddChild {
+                        position: ov.attr("position").and_then(|v| v.parse::<usize>().ok()),
+                        relative_to: ov.attr("relativeTo").map(|s| s.to_string()),
+                    },
+                    "RemoveChild" => crate::mx::states::OverrideKind::RemoveChild,
+                    "AddItems" => crate::mx::states::OverrideKind::AddItems {
+                        items: ov
+                            .children
+                            .iter()
+                            .map(|c| c.attr("value").or_else(|| c.attr("label")).unwrap_or(c.text.trim()).to_string())
+                            .filter(|s| !s.is_empty())
+                            .collect(),
+                    },
+                    "RemoveItems" => crate::mx::states::OverrideKind::RemoveItems {
+                        items: ov
+                            .children
+                            .iter()
+                            .map(|c| c.attr("value").or_else(|| c.attr("label")).unwrap_or(c.text.trim()).to_string())
+                            .filter(|s| !s.is_empty())
+                            .collect(),
+                    },
+                    _ => continue,
+                };
+                let mut o = crate::mx::states::StateOverride::new(kind);
+                if let Some(t) = target {
+                    o.target_name = Some(t);
+                }
+                state.overrides.push(o);
+            }
+            out.push(state);
+        }
+    }
+    out
+}
+
+fn apply_state_props(
+    states: &mut crate::mx::states::StateHost,
+    xml: &XmlNode,
+    attrs: &[(String, String)],
+) {
+    let defs = collect_states(xml);
+    for st in defs {
+        states.list.add_state(st);
+    }
+    if let Some(cs) = attrs
+        .iter()
+        .find(|(k, _)| k == "currentState")
+        .map(|(_, v)| v.as_str())
+    {
+        states.set_state(cs);
+    }
+}
+
+/// 新增 MX 组件（v3 批次）的 MXML 属性映射。
+fn apply_mx_new_props(
+    any: &mut dyn std::any::Any,
+    xml: &XmlNode,
+    attrs: &[(String, String)],
+    vars: &HashMap<String, String>,
+) {
+    let get = |name: &str| -> Option<&str> {
+        attrs.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
+    };
+    apply_states_to_host(any, xml, attrs);
+    if let Some(sl) = any.downcast_mut::<crate::mx::controls::Slider>() {
+        if let Some(v) = get("minimum").and_then(|v| v.parse::<f32>().ok()) {
+            sl.minimum = v;
+        }
+        if let Some(v) = get("maximum").and_then(|v| v.parse::<f32>().ok()) {
+            sl.maximum = v;
+        }
+        if let Some(v) = get("value").and_then(|v| v.parse::<f32>().ok()) {
+            sl.value = v;
+        }
+        if let Some(v) = get("snapInterval").and_then(|v| v.parse::<f32>().ok()) {
+            sl.snap_interval = v;
+        }
+        if let Some(v) = get("tickInterval").and_then(|v| v.parse::<f32>().ok()) {
+            sl.tick_interval = v;
+        }
+        if let Some(v) = get("labels") {
+            sl.labels = v
+                .split(',')
+                .map(|x| x.trim().to_string())
+                .filter(|x| !x.is_empty())
+                .collect();
+        }
+    }
+    if let Some(pb) = any.downcast_mut::<crate::mx::controls::ProgressBar>() {
+        if let Some(v) = get("minimum").and_then(|v| v.parse::<f32>().ok()) {
+            pb.minimum = v;
+        }
+        if let Some(v) = get("maximum").and_then(|v| v.parse::<f32>().ok()) {
+            pb.maximum = v;
+        }
+        if let Some(v) = get("value").and_then(|v| v.parse::<f32>().ok()) {
+            pb.value = v;
+        }
+        if let Some(v) = get("indeterminate") {
+            pb.indeterminate = v == "true";
+            pb.mode = if pb.indeterminate {
+                crate::mx::controls::ProgressBarMode::Manual
+            } else {
+                crate::mx::controls::ProgressBarMode::Event
+            };
+        }
+        if let Some(v) = get("label") {
+            pb.label = Some(v.to_string());
+        }
+        if let Some(v) = get("mode") {
+            pb.mode = match v {
+                "poll" => crate::mx::controls::ProgressBarMode::Poll,
+                "manual" => crate::mx::controls::ProgressBarMode::Manual,
+                _ => crate::mx::controls::ProgressBarMode::Event,
+            };
+        }
+        if let Some(v) = get("labelPlacement") {
+            pb.label_placement = match v {
+                "top" => crate::mx::controls::ProgressLabelPlacement::Top,
+                "center" => crate::mx::controls::ProgressLabelPlacement::Center,
+                "left" => crate::mx::controls::ProgressLabelPlacement::Left,
+                "right" => crate::mx::controls::ProgressLabelPlacement::Right,
+                _ => crate::mx::controls::ProgressLabelPlacement::Bottom,
+            };
+        }
+    }
+    if let Some(bb) = any.downcast_mut::<crate::mx::controls::ButtonBar>() {
+        let items = collect_menu_items(xml, get("dataProvider"), vars);
+        if !items.is_empty() {
+            bb.items = items;
+        }
+        if let Some(i) = get("selectedIndex").and_then(|v| v.parse::<usize>().ok()) {
+            bb.selected_index = Some(i);
+        }
+        if let Some(v) = get("toggleOnClick") {
+            bb.toggle_on_click = v == "true";
+        }
+    }
+    if let Some(lb) = any.downcast_mut::<crate::mx::controls::LinkButton>() {
+        if let Some(l) = get("label") {
+            lb.label = l.to_string();
+        }
+        if let Some(h) = get("href") {
+            lb.href = h.to_string();
+        }
+        if let Some(t) = get("target") {
+            lb.target = t.to_string();
+        }
+    }
+    if let Some(rule) = any.downcast_mut::<crate::mx::controls::HRule>() {
+        if let Some(w) = get("strokeWidth").and_then(|v| v.parse::<f32>().ok()) {
+            rule.stroke_width = w;
+        }
+        if let Some(c) = get("strokeColor").and_then(Color::parse) {
+            rule.stroke_color = c.0;
+        }
+        if let Some(c) = get("shadowColor").and_then(Color::parse) {
+            rule.shadow_color = Some(c.0);
+        }
+    }
+    if let Some(tree) = any.downcast_mut::<crate::mx::controls::Tree>() {
+        let labels = collect_menu_items(xml, get("dataProvider"), vars);
+        if !labels.is_empty() {
+            tree.items = labels
+                .into_iter()
+                .map(|l| crate::mx::controls::TreeItem::new(l))
+                .collect();
+        }
+        if let Some(i) = get("selectedIndex").and_then(|v| v.parse::<usize>().ok()) {
+            tree.selected_index = Some(i);
+        }
+        if let Some(v) = get("rowHeight").and_then(|v| v.parse::<f32>().ok()) {
+            tree.row_height = v;
+        }
+        if let Some(v) = get("showRoot") {
+            tree.show_root = v == "true";
+        }
+    }
+    if let Some(tl) = any.downcast_mut::<crate::mx::controls::TileList>() {
+        let items = collect_menu_items(xml, get("dataProvider"), vars);
+        if !items.is_empty() {
+            tl.items = items;
+        }
+        if let Some(i) = get("selectedIndex").and_then(|v| v.parse::<usize>().ok()) {
+            tl.selected_index = Some(i);
+        }
+        if let Some(v) = get("columnWidth").and_then(|v| v.parse::<f32>().ok()) {
+            tl.column_width = v;
+        }
+        if let Some(v) = get("rowHeight").and_then(|v| v.parse::<f32>().ok()) {
+            tl.row_height = v;
+        }
+        if let Some(v) = get("direction") {
+            tl.direction = if v == "vertical" {
+                crate::mx::controls::TileDirection::Vertical
+            } else {
+                crate::mx::controls::TileDirection::Horizontal
+            };
+        }
+    }
+    if let Some(dc) = any.downcast_mut::<crate::mx::controls::DateChooser>() {
+        if let Some(d) = get("selectedDate").and_then(crate::mx::controls::CalendarDate::parse) {
+            dc.selected_date = Some(d);
+        }
+        if let Some(m) = get("displayedMonth").and_then(|v| v.parse::<usize>().ok()) {
+            dc.displayed_month = m.min(11);
+        }
+        if let Some(y) = get("displayedYear").and_then(|v| v.parse::<i32>().ok()) {
+            dc.displayed_year = y;
+        }
+    }
+    if let Some(df) = any.downcast_mut::<crate::mx::controls::DateField>() {
+        if let Some(d) = get("selectedDate").and_then(crate::mx::controls::CalendarDate::parse) {
+            df.selected_date = Some(d);
+        }
+        if let Some(t) = get("text") {
+            df.text = t.to_string();
+        }
+        if let Some(f) = get("formatString") {
+            df.format_string = f.to_string();
+        }
+        if let Some(v) = get("editable") {
+            df.editable = v == "true";
+        }
+    }
+    if let Some(rte) = any.downcast_mut::<crate::mx::controls::RichTextEditor>() {
+        if let Some(t) = get("text").or_else(|| get("htmlText")) {
+            rte.set_html_text(t);
+        }
+        if let Some(v) = get("showControlBar") {
+            rte.show_control_bar = v == "true";
+        }
+        if let Some(v) = get("showToolTips") {
+            rte.show_tool_tips = v == "true";
+        }
+    }
+    if let Some(ld) = any.downcast_mut::<crate::mx::controls::SWFLoader>() {
+        if let Some(s) = get("source") {
+            ld.source = s.to_string();
+        }
+        if let Some(v) = get("autoLoad") {
+            ld.auto_load = v == "true";
+        }
+        if let Some(v) = get("scaleContent") {
+            ld.scale_content = v == "true";
+        }
+        if let Some(v) = get("maintainAspectRatio") {
+            ld.maintain_aspect_ratio = v == "true";
+        }
+    }
+    if let Some(vd) = any.downcast_mut::<crate::mx::controls::VideoDisplay>() {
+        if let Some(s) = get("source") {
+            vd.source = s.to_string();
+        }
+        if let Some(v) = get("autoPlay") {
+            vd.auto_play = v == "true";
+        }
+        if let Some(v) = get("volume").and_then(|v| v.parse::<f64>().ok()) {
+            vd.volume = v.clamp(0.0, 1.0);
+        }
+    }
+    if let Some(mb) = any.downcast_mut::<crate::mx::controls::MenuBar>() {
+        let labels: Vec<String> = xml
+            .children
+            .iter()
+            .filter(|c| !is_meta_tag(&c.name) && !is_inline_decl(&c.name))
+            .filter_map(|c| c.attr("label").or_else(|| c.attr("dataProvider")))
+            .map(|s| s.to_string())
+            .chain(collect_menu_items(xml, get("dataProvider"), vars))
+            .collect();
+        if !labels.is_empty() {
+            mb.labels = labels.clone();
+            mb.menus = labels
+                .iter()
+                .map(|l| {
+                    vec![
+                        crate::mx::controls::MenuItem::new(format!("{l} Item")),
+                        crate::mx::controls::MenuItem::separator(),
+                    ]
+                })
+                .collect();
+        }
+    }
+    if let Some(acc) = any.downcast_mut::<crate::mx::containers::Accordion>() {
+        if let Some(i) = get("selectedIndex").and_then(|v| v.parse::<usize>().ok()) {
+            acc.select(i);
+        }
+        if let Some(h) = get("headerHeight").and_then(|v| v.parse::<f32>().ok()) {
+            acc.header_height = h;
+        }
+        if acc.labels.is_empty() {
+            let labels: Vec<String> = xml
+                .children
+                .iter()
+                .filter(|c| !is_meta_tag(&c.name) && !is_inline_decl(&c.name))
+                .map(|c| c.attr("label").or_else(|| c.attr("title")).unwrap_or("").to_string())
+                .collect();
+            if !labels.is_empty() {
+                acc.labels = labels;
+            }
+        }
+    }
+    if let Some(tn) = any.downcast_mut::<crate::mx::containers::TabNavigator>() {
+        if let Some(i) = get("selectedIndex").and_then(|v| v.parse::<usize>().ok()) {
+            tn.select(i);
+        }
+        if let Some(h) = get("tabHeight").and_then(|v| v.parse::<f32>().ok()) {
+            tn.tab_height = h;
+        }
+        if tn.tabs.is_empty() {
+            let labels: Vec<String> = xml
+                .children
+                .iter()
+                .filter(|c| !is_meta_tag(&c.name) && !is_inline_decl(&c.name))
+                .map(|c| c.attr("label").or_else(|| c.attr("title")).unwrap_or("").to_string())
+                .collect();
+            if !labels.is_empty() {
+                tn.tabs = labels;
+            }
+        }
+    }
+    if let Some(db) = any.downcast_mut::<crate::mx::containers::DividedBox>() {
+        if let Some(v) = get("dividerThickness").and_then(|v| v.parse::<f32>().ok()) {
+            db.divider_thickness = v;
+        }
+        if let Some(v) = get("liveDragging") {
+            db.live_dragging = v == "true";
+        }
+    }
+    if let Some(grid) = any.downcast_mut::<crate::mx::containers::Grid>() {
+        if let Some(v) = get("horizontalGap").and_then(|v| v.parse::<f32>().ok()) {
+            grid.horizontal_gap = v;
+        }
+        if let Some(v) = get("verticalGap").and_then(|v| v.parse::<f32>().ok()) {
+            grid.vertical_gap = v;
+        }
+    }
+    if let Some(rep) = any.downcast_mut::<crate::mx::core::Repeater>() {
+        let items = collect_menu_items(xml, get("dataProvider"), vars);
+        if !items.is_empty() {
+            rep.data = items;
+        }
+        if let Some(c) = get("count").and_then(|v| v.parse::<usize>().ok()) {
+            rep.count = Some(c);
+        }
+        if let Some(i) = get("startingIndex").and_then(|v| v.parse::<usize>().ok()) {
+            rep.starting_index = i;
+        }
+        if let Some(v) = get("recycleChildren") {
+            rep.recycle_children = v == "true";
+        }
+    }
+    if let Some(sc) = any.downcast_mut::<crate::mx::core::ScrollControlBase>() {
+        if let Some(v) = get("horizontalScrollPolicy") {
+            sc.horizontal_scroll_policy = match v {
+                "on" => crate::core::ScrollPolicy::On,
+                "auto" => crate::core::ScrollPolicy::Auto,
+                _ => crate::core::ScrollPolicy::Off,
+            };
+        }
+        if let Some(v) = get("verticalScrollPolicy") {
+            sc.vertical_scroll_policy = match v {
+                "on" => crate::core::ScrollPolicy::On,
+                "auto" => crate::core::ScrollPolicy::Auto,
+                _ => crate::core::ScrollPolicy::Off,
+            };
+        }
+        if let Some(v) = get("liveScrolling") {
+            sc.live_scrolling = v == "true";
+        }
+    }
+    if let Some(rb) = any.downcast_mut::<crate::mx::controls::RadioButton>() {
+        if let Some(g) = get("groupName") {
+            rb.group_name = g.to_string();
+        }
+        if let Some(v) = get("value") {
+            rb.value = v.to_string();
+        }
+    }
+    if let Some(fh) = any.downcast_mut::<crate::mx::containers::FormHeading>() {
+        if let Some(l) = get("label") {
+            fh.label = l.to_string();
+        }
+    }
+    if let Some(fi) = any.downcast_mut::<crate::mx::containers::FormItem>() {
+        if let Some(l) = get("label") {
+            fi.label = l.to_string();
+        }
+    }
+    if let Some(ml) = any.downcast_mut::<crate::mx::modules::ModuleLoader>() {
+        if let Some(u) = get("url") {
+            ml.url = u.to_string();
+        }
+        if let Some(v) = get("loadForCompatibility") {
+            ml.load_for_compatibility = v == "true";
+        }
+        if let Some(v) = get("trustContent") {
+            ml.trust_content = v == "true";
+        }
+    }
+    if let Some(http) = any.downcast_mut::<crate::mx::rpc::HTTPService>() {
+        if let Some(i) = get("id") {
+            http.id = i.to_string();
+        }
+        if let Some(u) = get("url") {
+            http.url = u.to_string();
+        }
+        if let Some(m) = get("method") {
+            http.method = crate::mx::rpc::HttpMethod::parse(m);
+        }
+        if let Some(f) = get("resultFormat") {
+            http.result_format = f.to_string();
+        }
+        if let Some(v) = get("useProxy") {
+            http.use_proxy = v == "true";
+        }
+        if let Some(v) = get("showBusyCursor") {
+            http.show_busy_cursor = v == "true";
+        }
+        if let Some(c) = get("concurrency") {
+            http.concurrency = c.to_string();
+        }
+        for c in &xml.children {
+            if c.local_name() == "request" {
+                for p in &c.children {
+                    if let (Some(k), Some(v)) = (p.attr("name"), p.attr("value")) {
+                        http.parameters.push((k.to_string(), v.to_string()));
+                    }
+                }
+            }
+        }
+    }
+    if let Some(ws) = any.downcast_mut::<crate::mx::rpc::WebService>() {
+        if let Some(w) = get("wsdl") {
+            ws.wsdl = w.to_string();
+        }
+        if let Some(d) = get("destination") {
+            ws.destination = d.to_string();
+        }
+        for c in &xml.children {
+            if let Some(op) = c.attr("name").or_else(|| c.attr("operation")) {
+                ws.add_operation(op.to_string());
+            }
+        }
+    }
+    if let Some(ro) = any.downcast_mut::<crate::mx::rpc::RemoteObject>() {
+        if let Some(d) = get("destination") {
+            ro.destination = d.to_string();
+        }
+        if let Some(s) = get("source") {
+            ro.source = s.to_string();
+        }
+    }
+    if let Some(pb) = any.downcast_mut::<crate::mx::preloaders::DownloadProgressBar>() {
+        if let Some(v) = get("visible") {
+            pb.visible = v == "true";
+        }
+    }
+}
+
+/// 状态宿主的 MXML 属性映射（Application / Container 共用）。
+fn apply_states_to_host(any: &mut dyn std::any::Any, xml: &XmlNode, attrs: &[(String, String)]) {
+    if let Some(app) = any.downcast_mut::<crate::mx::core::Application>() {
+        apply_state_props(&mut app.states, xml, attrs);
+    }
+    if let Some(c) = any.downcast_mut::<crate::mx::core::Container>() {
+        apply_state_props(&mut c.states, xml, attrs);
+    }
+}
+
+/// Spark 组件属性映射（`s:` 标签）。
+fn apply_spark_props(
+    any: &mut dyn std::any::Any,
+    xml: &XmlNode,
+    attrs: &[(String, String)],
+    vars: &HashMap<String, String>,
+) {
+    let get = |name: &str| -> Option<&str> {
+        attrs.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
+    };
+    if let Some(c) = any.downcast_mut::<crate::spark::SparkContainer>() {
+        if let Some(v) = get("title").or_else(|| get("label")) {
+            c.title = v.to_string();
+        }
+        if let Some(v) = get("gap").and_then(parse_number) {
+            c.layout.gap = v;
+            c.layout.h_gap = v;
+            c.layout.v_gap = v;
+        }
+        if let Some(v) = get("horizontalGap").and_then(parse_number) {
+            c.layout.h_gap = v;
+        }
+        if let Some(v) = get("verticalGap").and_then(parse_number) {
+            c.layout.v_gap = v;
+        }
+        for (attr, field) in [
+            ("paddingLeft", 0usize),
+            ("paddingTop", 1),
+            ("paddingRight", 2),
+            ("paddingBottom", 3),
+        ] {
+            if let Some(v) = get(attr).and_then(parse_number) {
+                match field {
+                    0 => c.layout.padding.left = v,
+                    1 => c.layout.padding.top = v,
+                    2 => c.layout.padding.right = v,
+                    _ => c.layout.padding.bottom = v,
+                }
+            }
+        }
+        if let Some(v) = get("backgroundColor").and_then(parse_hex_color) {
+            c.background_color = Some(v);
+        }
+        if let Some(v) = get("cornerRadius").and_then(parse_number) {
+            c.corner_radius = v;
+        }
+        // `<s:layout><s:VerticalLayout .../></s:layout>`
+        if let Some(layout_node) = xml.children.iter().find(|n| n.local_name() == "layout") {
+            if let Some(child) = layout_node.children.iter().find(|n| !n.name.is_empty()) {
+                let local = child.local_name();
+                c.layout.kind = match local {
+                    "VerticalLayout" => crate::spark::LayoutKind::Vertical,
+                    "HorizontalLayout" => crate::spark::LayoutKind::Horizontal,
+                    "TileLayout" => crate::spark::LayoutKind::Tile,
+                    "FormLayout" => crate::spark::LayoutKind::Form,
+                    "ConstraintLayout" => crate::spark::LayoutKind::Constraint,
+                    "BasicLayout" => crate::spark::LayoutKind::Basic,
+                    _ => c.layout.kind,
+                };
+                if let Some(v) = child.attr("gap").and_then(parse_number) {
+                    c.layout.gap = v;
+                    c.layout.h_gap = v;
+                    c.layout.v_gap = v;
+                }
+                if let Some(v) = child.attr("horizontalGap").and_then(parse_number) {
+                    c.layout.h_gap = v;
+                }
+                if let Some(v) = child.attr("verticalGap").and_then(parse_number) {
+                    c.layout.v_gap = v;
+                }
+                if let Some(v) = child.attr("requestedColumnCount").and_then(parse_number) {
+                    c.layout.requested_column_count = v.max(0.0) as usize;
+                    c.layout.columns = c.layout.requested_column_count;
+                }
+                if let Some(v) = child.attr("columnWidth").and_then(parse_number) {
+                    c.layout.column_width = v;
+                }
+                if let Some(v) = child.attr("rowHeight").and_then(parse_number) {
+                    c.layout.row_height = v;
+                }
+                if let Some(v) = child.attr("horizontalAlign") {
+                    c.layout.h_align = crate::core::HAlign::parse(v);
+                }
+                if let Some(v) = child.attr("verticalAlign") {
+                    c.layout.v_align = crate::core::VAlign::parse(v);
+                }
+                if let Some(v) = child.attr("orientation") {
+                    c.layout.orientation = if v == "columns" {
+                        crate::spark::TileOrientation::Columns
+                    } else {
+                        crate::spark::TileOrientation::Rows
+                    };
+                }
+                for (attr, field) in [
+                    ("paddingLeft", 0usize),
+                    ("paddingTop", 1),
+                    ("paddingRight", 2),
+                    ("paddingBottom", 3),
+                ] {
+                    if let Some(v) = child.attr(attr).and_then(parse_number) {
+                        match field {
+                            0 => c.layout.padding.left = v,
+                            1 => c.layout.padding.top = v,
+                            2 => c.layout.padding.right = v,
+                            _ => c.layout.padding.bottom = v,
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if let Some(t) = any.downcast_mut::<crate::spark::SparkText>() {
+        if let Some(v) = get("text") {
+            t.text = v.to_string();
+        }
+        if let Some(v) = get("prompt") {
+            t.prompt = v.to_string();
+        }
+        if let Some(v) = get("fontSize").and_then(parse_number) {
+            t.font_size = v;
+        }
+        if let Some(v) = get("color").and_then(parse_hex_color) {
+            t.color = v;
+        }
+    }
+    if let Some(b) = any.downcast_mut::<crate::spark::SparkButton>() {
+        if let Some(v) = get("label") {
+            b.label = v.to_string();
+        }
+        if let Some(v) = get("selected") {
+            b.selected = v == "true";
+        }
+        if let Some(v) = get("enabled") {
+            b.enabled = v != "false";
+        }
+        if let Some(v) = get("groupName") {
+            b.group_name = v.to_string();
+        }
+        if let Some(v) = get("value") {
+            b.value = v.to_string();
+        }
+    }
+    if let Some(n) = any.downcast_mut::<crate::spark::SparkNumericStepper>() {
+        if let Some(v) = get("minimum").and_then(|v| v.parse::<f64>().ok()) {
+            n.minimum = v;
+        }
+        if let Some(v) = get("maximum").and_then(|v| v.parse::<f64>().ok()) {
+            n.maximum = v;
+        }
+        if let Some(v) = get("stepSize").and_then(|v| v.parse::<f64>().ok()) {
+            n.step_size = v;
+        }
+        if let Some(v) = get("value").and_then(|v| v.parse::<f64>().ok()) {
+            n.value = v.clamp(n.minimum, n.maximum);
+        }
+        if let Some(v) = get("enabled") {
+            n.enabled = v != "false";
+        }
+    }
+    if let Some(l) = any.downcast_mut::<crate::spark::SparkList>() {
+        let items = collect_menu_items(xml, get("dataProvider"), vars);
+        if !items.is_empty() {
+            l.items = items;
+        } else if let Some(v) = get("items") {
+            l.items = v
+                .split(',')
+                .map(|x| x.trim().to_string())
+                .filter(|x| !x.is_empty())
+                .collect();
+        }
+        if let Some(i) = get("selectedIndex").and_then(|v| v.parse::<usize>().ok()) {
+            l.selected_index = if i < l.items.len() { Some(i) } else { None };
+        }
+        if let Some(v) = get("prompt") {
+            l.prompt = v.to_string();
+        }
+        if let Some(v) = get("rowHeight").and_then(parse_number) {
+            l.row_height = v;
+        }
+        if let Some(v) = get("enabled") {
+            l.enabled = v != "false";
+        }
+    }
+    if let Some(r) = any.downcast_mut::<crate::spark::Rect>() {
+        if let Some(v) = get("width").and_then(parse_number) {
+            r.width = v;
+        }
+        if let Some(v) = get("height").and_then(parse_number) {
+            r.height = v;
+        }
+        if let Some(v) = get("radius").and_then(parse_number) {
+            r.radius = v;
+        }
+        if let Some(v) = get("fill").and_then(parse_hex_color) {
+            r.style.fill = Some(v);
+        }
+    }
+    if let Some(e) = any.downcast_mut::<crate::spark::Ellipse>() {
+        if let Some(v) = get("width").and_then(parse_number) {
+            e.width = v;
+        }
+        if let Some(v) = get("height").and_then(parse_number) {
+            e.height = v;
+        }
+        if let Some(v) = get("fill").and_then(parse_hex_color) {
+            e.style.fill = Some(v);
+        }
+    }
+    if let Some(l) = any.downcast_mut::<crate::spark::Line>() {
+        if let Some(v) = get("xFrom").and_then(parse_number) {
+            l.x_from = v;
+        }
+        if let Some(v) = get("yFrom").and_then(parse_number) {
+            l.y_from = v;
+        }
+        if let Some(v) = get("xTo").and_then(parse_number) {
+            l.x_to = v;
+        }
+        if let Some(v) = get("yTo").and_then(parse_number) {
+            l.y_to = v;
+        }
+        if let Some(v) = get("stroke.color").or_else(|| get("strokeColor")).and_then(parse_hex_color) {
+            l.stroke_color = v;
+        }
+        if let Some(v) = get("stroke.width").or_else(|| get("strokeWidth")).and_then(parse_number) {
+            l.stroke_width = v;
+        }
+    }
+    if let Some(p) = any.downcast_mut::<crate::spark::Path>() {
+        if let Some(v) = get("data") {
+            p.data = v.to_string();
+        }
+        if let Some(v) = get("fill").and_then(parse_hex_color) {
+            p.style.fill = Some(v);
+        }
+    }
+    if let Some(g) = any.downcast_mut::<crate::spark::Graphic>() {
+        if let Some(v) = get("width").and_then(parse_number) {
+            g.width = v;
+        }
+        if let Some(v) = get("height").and_then(parse_number) {
+            g.height = v;
+        }
+    }
 }
 
 fn apply_props(root: &mut UiRoot, id: NodeId, xml: &XmlNode, warnings: &mut Vec<String>, vars: &HashMap<String, String>) {
@@ -313,6 +1179,9 @@ fn apply_props(root: &mut UiRoot, id: NodeId, xml: &XmlNode, warnings: &mut Vec<
                 if let Some(t) = get("text") {
                     label.text = t.to_string();
                 }
+            }
+            if let Some(bar) = any.downcast_mut::<ApplicationControlBar>() {
+                if let Some(d) = get("dock") { bar.dock = d != "false"; }
             }
             if let Some(btn) = any.downcast_mut::<Button>() {
                 if let Some(t) = get("label") {
@@ -545,7 +1414,13 @@ fn apply_props(root: &mut UiRoot, id: NodeId, xml: &XmlNode, warnings: &mut Vec<
             }
             if let Some(ch) = any.downcast_mut::<Chart>() {
                 if let Some(t) = get("title") { ch.title = t.to_string(); }
+                let rows = collect_chart_rows(xml, get("dataProvider"), vars);
+                if !rows.is_empty() { ch.rows = rows; }
+                let specs = collect_chart_series(xml);
+                if !specs.is_empty() { ch.series_specs = specs; }
             }
+            apply_mx_new_props(any, xml, &attrs, vars);
+            apply_spark_props(any, xml, &attrs, vars);
             if let Some(lg) = any.downcast_mut::<Legend>() {
                 if let Some(t) = get("label").or_else(|| get("title")) { lg.label = t.to_string(); }
             }
@@ -688,6 +1563,32 @@ fn apply_props(root: &mut UiRoot, id: NodeId, xml: &XmlNode, warnings: &mut Vec<
                     root.tree.node_mut(id).style_overrides.insert(k.clone(), StyleValue::Number(n));
                 }
             }
+            "fillColors" => {
+                let colors: Vec<f32> = trim_list(v)
+                    .split(',')
+                    .filter_map(|part| Color::parse(part.trim()))
+                    .map(|c| (c.to_argb() & 0x00FF_FFFF) as f32)
+                    .collect();
+                if !colors.is_empty() {
+                    root.tree.node_mut(id).style_overrides.insert(k.clone(), StyleValue::Numbers(colors));
+                }
+            }
+            "fillAlphas" | "fillColorRatios" => {
+                let nums: Vec<f32> = trim_list(v)
+                    .split(',')
+                    .filter_map(|part| parse_number(part.trim()))
+                    .collect();
+                if !nums.is_empty() {
+                    root.tree.node_mut(id).style_overrides.insert(k.clone(), StyleValue::Numbers(nums));
+                }
+            }
+            "borderColor" => {
+                if let Some(c) = Color::parse(v) {
+                    root.tree.node_mut(id).style_overrides.insert(k.clone(), StyleValue::Color(c));
+                } else if let Some(n) = parse_number(v) {
+                    root.tree.node_mut(id).style_overrides.insert(k.clone(), StyleValue::Number(n));
+                }
+            }
             "borderStyle" => {
                 root.tree.node_mut(id).border_style = Some(v.clone());
                 root.tree.node_mut(id).style_overrides.insert(k.clone(), StyleValue::Str(v.clone()));
@@ -735,6 +1636,11 @@ fn build_node(
         warnings.push(format!("unsupported component <{}>", xml.name));
     }
     let id = mount_component(root, &class_name, parent);
+    if let Some(elem_id) = xml.attr("id") {
+        if !elem_id.trim().is_empty() {
+            root.tree.node_mut(id).key = Some(elem_id.trim().to_string());
+        }
+    }
     apply_props(root, id, xml, warnings, vars);
     for child in &xml.children {
         if is_meta_tag(&child.name) || is_inline_decl(&child.name) {
@@ -773,7 +1679,7 @@ mod tests {
     fn builds_vertical_mxml_and_paints() {
         let src = r##"
 <mx:Application xmlns:mx="http://www.adobe.com/2006/mxml" width="200" height="120" layout="vertical" backgroundColor="#00FF00">
-  <mx:Script><![CDATA[ private function doClick():void {} ]]></mx:Script>
+  <mx:Rust><![CDATA[ pub fn do_click() {} ]]></mx:Rust>
   <mx:Label text="Hello" fontSize="16" color="#FF0000"/>
   <mx:Button label="Click" width="80" height="30"/>
   <mx:VBox width="100%" height="100%" horizontalAlign="center">
@@ -784,7 +1690,7 @@ mod tests {
 </mx:Application>"##;
         let mut app = load_mxml(src, 200.0, 120.0).unwrap();
         app.root.validate();
-        assert!(app.script.contains("doClick"));
+        assert!(app.script.contains("do_click"));
         assert_eq!(app.root.tree.node(app.root_id).class_name, "mx.core.Application");
         let kids = app.root.tree.node(app.root_id).children.clone();
         assert_eq!(kids.len(), 3);
@@ -881,6 +1787,62 @@ mod tests {
         assert!(found);
     }
     #[test]
+    fn application_control_bar_is_horizontal_with_gradient_fill() {
+        let src = r##"<mx:Application xmlns:mx="http://www.adobe.com/2006/mxml" width="400" height="200" layout="vertical">
+  <mx:ApplicationControlBar width="100%" height="34" fillAlphas="[1.0, 1.0]" fillColors="[#F3F8F9, #B5ECF1]" dock="false">
+    <mx:Label text="A"/>
+    <mx:Spacer width="100%"/>
+    <mx:Button label="B" width="50"/>
+  </mx:ApplicationControlBar>
+</mx:Application>"##;
+        let mut app = load_mxml(src, 400.0, 200.0).unwrap();
+        app.root.validate();
+        let bar_id = app
+            .root
+            .tree
+            .ids()
+            .into_iter()
+            .find(|id| app.root.tree.node(*id).class_name == "mx.containers.ApplicationControlBar")
+            .expect("ApplicationControlBar node");
+        let bar = app
+            .root
+            .component(bar_id)
+            .and_then(|c| c.as_any())
+            .and_then(|a| a.downcast_ref::<ApplicationControlBar>())
+            .expect("ApplicationControlBar component");
+        assert!(!bar.dock);
+        match app.root.tree.node(bar_id).style_overrides.get("fillColors") {
+            Some(StyleValue::Numbers(v)) => {
+                assert_eq!(v.len(), 2);
+                assert_eq!(v[0] as u32, 0xF3F8F9);
+                assert_eq!(v[1] as u32, 0xB5ECF1);
+            }
+            other => panic!("fillColors not parsed: {other:?}"),
+        }
+        let kids = app.root.tree.node(bar_id).children.clone();
+        let label = app.root.tree.node(kids[0]);
+        let button = app.root.tree.node(kids[kids.len() - 1]);
+        assert!(
+            label.pos.1 >= 0.0 && label.pos.1 < 34.0 && button.pos.1 >= 0.0 && button.pos.1 < 34.0,
+            "single row expected: label={:?}, button={:?}",
+            label.pos,
+            button.pos
+        );
+        assert!(button.pos.0 > 300.0, "spacer should push button right: x={}", button.pos.0);
+        let rgba = paint_cpu_rgba(&app.root.tree, app.root_id, &CpuTarget::new(400, 200));
+        let px = |x: usize, y: usize| {
+            let i = (y * 400 + x) * 4;
+            [rgba[i], rgba[i + 1], rgba[i + 2]]
+        };
+        let top = px(200, 2);
+        let bottom = px(200, 31);
+        assert!(
+            top[0] > bottom[0] + 20 && top[1] > bottom[1] + 4,
+            "expected vertical gradient: top={top:?} bottom={bottom:?}"
+        );
+    }
+
+    #[test]
     fn wires_rich_mx_and_flexlib_tags() {
         let src = r##"<mx:Application xmlns:mx="http://www.adobe.com/2006/mxml" xmlns:flexlib="http://flexlib.googlecode.com" width="300" height="200">
   <mx:CheckBox label="Check" selected="true"/>
@@ -917,5 +1879,266 @@ mod tests {
         }
         assert_eq!((checkbox, combo, list, grid, tile, bar, menu, acc, docker, drag), (1, 1, 1, 1, 1, 1, 1, 1, 1, 1), "warnings={:?}", app.warnings);
         assert!(app.warnings.is_empty(), "warnings={:?}", app.warnings);
+    }
+
+    #[test]
+    fn charts_parse_data_and_draw_series() {
+        let src = r##"<mx:Application xmlns:mx="http://www.adobe.com/2006/mxml" width="300" height="200" layout="vertical">
+  <mx:ColumnChart title="Sales" width="240" height="140">
+    <mx:dataProvider>
+      <mx:Object><mx:String>Jan</mx:String><mx:Number>10</mx:Number></mx:Object>
+      <mx:Object><mx:String>Feb</mx:String><mx:Number>30</mx:Number></mx:Object>
+      <mx:Object><mx:String>Mar</mx:String><mx:Number>20</mx:Number></mx:Object>
+    </mx:dataProvider>
+    <mx:series><mx:ColumnSeries yField="0" name="Qty"/></mx:series>
+  </mx:ColumnChart>
+  <mx:PieChart title="Share" width="240" height="140">
+    <mx:dataProvider>
+      <mx:Object><mx:String>A</mx:String><mx:Number>60</mx:Number></mx:Object>
+      <mx:Object><mx:String>B</mx:String><mx:Number>40</mx:Number></mx:Object>
+    </mx:dataProvider>
+    <mx:series><mx:PieSeries field="0"/></mx:series>
+  </mx:PieChart>
+  <mx:LineChart width="240" height="140" dataProvider="[5,15,10]"/>
+</mx:Application>"##;
+        let mut app = load_mxml(src, 300.0, 400.0).unwrap();
+        app.root.validate();
+        let mut charts = Vec::new();
+        for id in app.root.tree.ids() {
+            if let Some(ch) = app.root.component(id).and_then(|c| c.as_any()).and_then(|a| a.downcast_ref::<Chart>()) {
+                charts.push((ch.class, ch.rows.clone(), ch.series_specs.len(), id));
+                assert!(app.root.tree.node(id).custom_draw.is_some(), "chart custom draw missing");
+            }
+        }
+        assert_eq!(charts.len(), 3, "warnings={:?}", app.warnings);
+        assert_eq!(charts[0].0, "mx.charts.ColumnChart");
+        assert_eq!(charts[0].1.len(), 3);
+        assert_eq!(charts[0].2, 1);
+        assert_eq!(charts[1].0, "mx.charts.PieChart");
+        assert_eq!(charts[1].1.len(), 2);
+        assert_eq!(charts[2].0, "mx.charts.LineChart");
+        assert_eq!(charts[2].1.len(), 3);
+        let target = CpuTarget::new(300, 400);
+        let rgba = paint_cpu_rgba(&app.root.tree, app.root_id, &target);
+        let has_blue = rgba.chunks_exact(4).any(|p| p[2] > p[0].saturating_add(40) && p[2] > 140);
+        let has_green = rgba.chunks_exact(4).any(|p| p[1] > p[0].saturating_add(30) && p[1] > 120);
+        assert!(has_blue && has_green, "expected chart bar/pie series colors");
+    }
+
+    #[test]
+    fn mxml_states_apply_overrides_on_application() {
+        let src = r##"<mx:Application xmlns:mx="http://www.adobe.com/2006/mxml" width="300" height="200" currentState="detail">
+  <mx:states>
+    <mx:State name="detail">
+      <mx:SetProperty target="btn" name="text" value="Details"/>
+      <mx:SetProperty target="btn" name="width" value="150"/>
+      <mx:RemoveChild target="note"/>
+    </mx:State>
+  </mx:states>
+  <mx:Button id="btn" label="Open" width="80"/>
+  <mx:Label id="note" text="note"/>
+</mx:Application>"##;
+        let mut app = load_mxml(src, 300.0, 200.0).unwrap();
+        app.root.validate();
+        let btn = app
+            .root
+            .tree
+            .ids()
+            .into_iter()
+            .find(|id| app.root.tree.node(*id).key.as_deref() == Some("btn"))
+            .expect("btn node");
+        let note = app
+            .root
+            .tree
+            .ids()
+            .into_iter()
+            .find(|id| app.root.tree.node(*id).key.as_deref() == Some("note"))
+            .expect("note node");
+        assert_eq!(app.root.tree.node(btn).text, "Details");
+        assert_eq!(app.root.tree.node(btn).explicit.w, 150.0);
+        assert!(!app.root.tree.node(note).visible);
+        let root_comp = app
+            .root
+            .component(app.root_id)
+            .and_then(|c| c.as_any())
+            .and_then(|a| a.downcast_ref::<crate::mx::Application>())
+            .unwrap();
+        assert_eq!(root_comp.current_state(), "detail");
+        assert_eq!(root_comp.states.changes, 1);
+    }
+
+    #[test]
+    fn mxml_rpc_and_module_loader_components() {
+        let src = r##"<mx:Application xmlns:mx="http://www.adobe.com/2006/mxml" width="300" height="200">
+  <mx:HTTPService id="svc" url="http://example.com/data" method="POST" resultFormat="text">
+    <mx:request>
+      <mx:String name="q" value="rust"/>
+    </mx:request>
+  </mx:HTTPService>
+  <mx:WebService id="ws" wsdl="http://example.com/svc?wsdl" destination="svc"/>
+  <mx:RemoteObject id="ro" destination="echo" source="com.example.Echo"/>
+  <mx:ModuleLoader url="modules/App.swf"/>
+</mx:Application>"##;
+        let mut app = load_mxml(src, 300.0, 200.0).unwrap();
+        app.root.validate();
+        assert_eq!(app.root.tree.node(app.root_id).key.as_deref(), None);
+        let mut http = 0;
+        let mut ws = 0;
+        let mut ro = 0;
+        let mut ml = 0;
+        for id in app.root.tree.ids() {
+            let Some(any) = app.root.component(id).and_then(|c| c.as_any()) else { continue };
+            if let Some(h) = any.downcast_ref::<crate::mx::rpc::HTTPService>() {
+                http += 1;
+                assert_eq!(h.url, "http://example.com/data");
+                assert_eq!(h.method, crate::mx::rpc::HttpMethod::Post);
+                assert_eq!(h.result_format, "text");
+                assert_eq!(h.parameters, vec![("q".to_string(), "rust".to_string())]);
+            }
+            if let Some(w) = any.downcast_ref::<crate::mx::rpc::WebService>() {
+                ws += 1;
+                assert_eq!(w.wsdl, "http://example.com/svc?wsdl");
+                assert_eq!(w.destination, "svc");
+            }
+            if let Some(r) = any.downcast_ref::<crate::mx::rpc::RemoteObject>() {
+                ro += 1;
+                assert_eq!(r.destination, "echo");
+                assert_eq!(r.source, "com.example.Echo");
+            }
+            if let Some(m) = any.downcast_ref::<crate::mx::modules::ModuleLoader>() {
+                ml += 1;
+                assert_eq!(m.url, "modules/App.swf");
+                assert_eq!(m.state, crate::mx::modules::ModuleState::Loading);
+            }
+        }
+        assert_eq!((http, ws, ro, ml), (1, 1, 1, 1), "warnings={:?}", app.warnings);
+    }
+
+    #[test]
+    fn mxml_spark_components_layout_and_props() {
+        let src = r##"<s:Application xmlns:s="library://ns.adobe.com/flex/spark" xmlns:fx="http://ns.adobe.com/mxml/2009" width="400" height="300">
+  <s:VGroup id="vg" gap="8" paddingLeft="4">
+    <s:Label id="lbl" text="Hello"/>
+    <s:Button id="btn" label="Click"/>
+    <s:TextInput id="ti" prompt="Name"/>
+    <s:CheckBox id="cb" label="Agree" selected="true"/>
+    <s:List id="lst" selectedIndex="1">
+      <s:dataProvider>
+        <s:String>One</s:String>
+        <s:String>Two</s:String>
+        <s:String>Three</s:String>
+      </s:dataProvider>
+    </s:List>
+    <s:NumericStepper id="ns" minimum="0" maximum="5" value="2" stepSize="1"/>
+  </s:VGroup>
+  <s:Panel id="pnl" title="Info">
+    <s:layout>
+      <s:VerticalLayout gap="2" paddingLeft="6"/>
+    </s:layout>
+    <s:Rect id="r" width="40" height="20" fill="#ff0000"/>
+  </s:Panel>
+</s:Application>"##;
+        let mut app = load_mxml(src, 400.0, 300.0).unwrap();
+        app.root.validate();
+        assert!(app.warnings.is_empty(), "warnings={:?}", app.warnings);
+        assert_eq!(app.root.tree.node(app.root_id).class_name, "spark.components.Application");
+        let find_key = |key: &str| -> NodeId {
+            app.root
+                .tree
+                .ids()
+                .into_iter()
+                .find(|id| app.root.tree.node(*id).key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("missing {key}"))
+        };
+        let vg = find_key("vg");
+        let lbl = find_key("lbl");
+        let btn = find_key("btn");
+        let ti = find_key("ti");
+        let cb = find_key("cb");
+        let lst = find_key("lst");
+        let ns = find_key("ns");
+        let pnl = find_key("pnl");
+        let r = find_key("r");
+        assert_eq!(app.root.tree.node(vg).class_name, "spark.components.VGroup");
+        {
+            let c = app
+                .root
+                .component(vg)
+                .unwrap()
+                .as_any()
+                .unwrap()
+                .downcast_ref::<crate::spark::SparkContainer>()
+                .unwrap();
+            assert_eq!(c.layout.kind, crate::spark::LayoutKind::Vertical);
+            assert_eq!(c.layout.gap, 8.0);
+            assert_eq!(c.layout.padding.left, 4.0);
+        }
+        // 竖向排列：标签在前，按钮在其下方。
+        let label_pos = app.root.tree.node(lbl).pos;
+        let btn_pos = app.root.tree.node(btn).pos;
+        assert!(label_pos.1 >= 0.0);
+        assert!(btn_pos.1 > label_pos.1);
+        assert_eq!(label_pos.0, 4.0);
+        assert_eq!(app.root.tree.node(lbl).text, "Hello");
+        assert_eq!(app.root.tree.node(btn).text, "Click");
+        {
+            let c = app
+                .root
+                .component(ti)
+                .unwrap()
+                .as_any()
+                .unwrap()
+                .downcast_ref::<crate::spark::SparkText>()
+                .unwrap();
+            assert_eq!(c.prompt, "Name");
+            assert_eq!(app.root.tree.node(ti).text, "Name");
+        }
+        assert!(app.root.tree.node(cb).selected);
+        {
+            let c = app
+                .root
+                .component(lst)
+                .unwrap()
+                .as_any()
+                .unwrap()
+                .downcast_ref::<crate::spark::SparkList>()
+                .unwrap();
+            assert_eq!(c.items, vec!["One".to_string(), "Two".to_string(), "Three".to_string()]);
+            assert_eq!(c.selected_index, Some(1));
+        }
+        {
+            let c = app
+                .root
+                .component(ns)
+                .unwrap()
+                .as_any()
+                .unwrap()
+                .downcast_ref::<crate::spark::SparkNumericStepper>()
+                .unwrap();
+            assert_eq!(c.value, 2.0);
+            assert_eq!(c.maximum, 5.0);
+        }
+        {
+            let c = app
+                .root
+                .component(pnl)
+                .unwrap()
+                .as_any()
+                .unwrap()
+                .downcast_ref::<crate::spark::SparkContainer>()
+                .unwrap();
+            assert_eq!(c.title, "Info");
+            assert_eq!(c.layout.kind, crate::spark::LayoutKind::Vertical);
+            assert_eq!(c.layout.gap, 2.0);
+            assert_eq!(c.layout.padding.left, 6.0);
+        }
+        assert_eq!(app.root.tree.node(r).actual, crate::core::Size::new(40.0, 20.0));
+        // 面板内容区从标题栏下方开始。
+        assert_eq!(app.root.tree.node(r).pos.1, crate::spark::TITLE_BAR_HEIGHT);
+        let ops = app.root.tree.node(r).custom_draw.as_ref().unwrap().ops.clone();
+        match &ops[0] {
+            crate::core::DrawOp::Rect { fill, .. } => assert_eq!(*fill, Some(0xFFFF_0000)),
+            other => panic!("unexpected op {other:?}"),
+        }
     }
 }

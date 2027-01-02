@@ -1,0 +1,16 @@
+[package]
+name = "rust-mxmlc"
+version = "0.1.0"
+edition = "2021"
+description = "MXML to rustflash-flex typed_ui source generator and shared-catalog IR"
+
+[lib]
+name = "rust_mxmlc"
+path = "src/lib.rs"
+
+[[bin]]
+name = "rust-mxmlc"
+path = "src/main.rs"
+
+[dependencies]
+rustflash-flex = { path = "../flex" }

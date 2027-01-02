@@ -101,6 +101,8 @@ pub struct GpuScene {
     pub layers: Vec<GpuLayer>,
     pub layer_count: usize,
     layer_bytes: Vec<Vec<u8>>,
+    /// Nested rectangular clip depth, used to allocate stencil bits.
+    clip_depth: u32,
 }
 
 impl GpuScene {
@@ -121,6 +123,7 @@ impl GpuScene {
             layers: Vec::new(),
             layer_count: 0,
             layer_bytes: Vec::new(),
+            clip_depth: 0,
         }
     }
 
@@ -146,6 +149,7 @@ impl GpuScene {
         self.layers.clear();
         self.layer_bytes.clear();
         self.layer_count = 0;
+        self.clip_depth = 0;
     }
 
     fn push_cmd(&mut self, kind: u32, start: usize, count: usize, mat: u32, blend: u32) {
@@ -939,8 +943,27 @@ impl Builder {
 /// tessellation and batching rules as the SWF GPU renderer. Used by the Flex
 /// GPU backend to reuse `rustflash-render`'s WebGL2 command stream.
 pub fn append_cache_to_scene(scene: &mut GpuScene, cache: &ObjectCache, hr: i32, blend_mode: u32) {
+    if cache.edges.is_empty() || cache.colors.is_empty() {
+        return;
+    }
+    let clip = cache.clip_rect.map(|(x0, y0, x1, y1)| {
+        let scale = 1.0 / hr.max(1) as f32;
+        (x0 * scale, y0 * scale, x1 * scale, y1 * scale)
+    });
+    let clip_bit = if let Some(rect) = clip {
+        let bit = 1u32 << (scene.clip_depth & 7);
+        scene.clip_depth += 1;
+        scene.push_clip_rect(rect, bit);
+        bit
+    } else {
+        0
+    };
     let mut tess = FillTessellator::new();
     add_cache_to_scene(scene, &mut tess, cache, hr, blend_mode);
+    if clip_bit != 0 {
+        scene.pop_clip(clip_bit);
+        scene.clip_depth -= 1;
+    }
 }
 
 /// Build the GPU scene for the current display list state.

@@ -1,6 +1,7 @@
 //! 保留模式节点。
 
 use super::color::Color;
+use super::draw::DrawScene;
 use super::invalidate::DirtyFlags;
 use super::styles::StyleMap;
 use super::types::{BoxDirection, Px, ScrollPolicy, Size};
@@ -49,7 +50,13 @@ pub struct Node {
     pub corner_radius: Px,
     /// 控件选中/激活态（CheckBox、列表行、标签页、MDI 窗口等）。
     pub selected: bool,
+    /// 自绘组件的矢量绘制场景（None 表示无自绘内容）。
+    pub custom_draw: Option<DrawScene>,
     pub dirty: DirtyFlags,
+    /// Internal: whether this NodeId is already present in `Tree`'s dirty
+    /// validation queue. Prevents duplicate queue entries when `node_mut`
+    /// is called repeatedly before the next validate.
+    pub(crate) dirty_queued: bool,
 }
 
 impl Node {
@@ -87,7 +94,9 @@ impl Node {
             border_style: None,
             corner_radius: 0.0,
             selected: false,
+            custom_draw: None,
             dirty: DirtyFlags::ALL,
+            dirty_queued: false,
         }
     }
 

@@ -638,7 +638,7 @@ pub fn update(state: &mut SamplesState, message: Message) {
 
 fn page_shell<M: 'static>(desc: &str, body: Element<M>) -> Element<M> {
     column![
-        text(desc).font_size(14.0).height(22.0).width(Length::Fill).text_color(rgb(70, 82, 100)),
+        text(desc.to_string()).font_size(14.0).height(22.0).width(Length::Fill).text_color(rgb(70, 82, 100)),
         body,
     ]
     .spacing(6.0)
@@ -2637,7 +2637,7 @@ fn prompt_row(label_text: &str, prompt: &str, idx: usize, focus: Option<usize>) 
     let mut input = PromptingTextInput::new().with_prompt(prompt);
     input.focused = focus == Some(idx);
     row![
-        text(label_text).font_size(14.0).width(Length::Fixed(150.0)).height(Length::Fixed(24.0)),
+        text(label_text.to_string()).font_size(14.0).width(Length::Fixed(150.0)).height(Length::Fixed(24.0)),
         custom(input)
             .width(Length::Fixed(220.0))
             .height(Length::Fixed(24.0))

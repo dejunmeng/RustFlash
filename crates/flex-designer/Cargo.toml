@@ -1,0 +1,13 @@
+[package]
+name = "rustflash-flex-designer"
+version = "0.1.0"
+edition = "2021"
+description = "Visual FlexUI designer for flexlib/MX components: drag-drop canvas, property inspector and MXML round-trip"
+
+[lib]
+name = "rustflash_flex_designer"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+rustflash-flex = { path = "../flex" }
+rust-mxmlc = { path = "../rust-mxmlc" }

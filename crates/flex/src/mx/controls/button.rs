@@ -2,13 +2,14 @@
 
 use crate::core::{
     BuildCtx, Component, Event, EventKind, LayoutCtx, NodeId, Px, SimpleFontMetrics, Size,
-    TextMeasurer,
+    DirtyFlags, StyleValue, TextMeasurer,
 };
 
 #[derive(Default)]
 pub struct Button {
     pub label: String,
     pub clicks: usize,
+    pub pressed: bool,
     pub action: Option<String>,
     pub font_size: Px,
     pub padding_x: Px,
@@ -20,6 +21,7 @@ impl Button {
         Self {
             label: label.into(),
             clicks: 0,
+            pressed: false,
             action: None,
             font_size: 12.0,
             padding_x: 12.0,
@@ -52,9 +54,26 @@ impl Component for Button {
         let ts = SimpleFontMetrics.measure(&self.label, self.font_size);
         Size::new(ts.w + self.padding_x * 2.0, ts.h + self.padding_y * 2.0)
     }
-    fn on_event(&mut self, _id: NodeId, _ctx: &mut BuildCtx, ev: &Event) {
-        if ev.kind == EventKind::Click {
-            self.clicks += 1;
+    fn on_event(&mut self, id: NodeId, ctx: &mut BuildCtx, ev: &Event) {
+        match ev.kind {
+            EventKind::MouseDown => {
+                self.pressed = true;
+                let node = ctx.tree.node_mut(id);
+                node.style_overrides
+                    .insert("button_pressed".into(), StyleValue::Bool(true));
+                node.dirty.insert(DirtyFlags::DISPLAY_LIST);
+            }
+            EventKind::MouseUp | EventKind::Click => {
+                self.pressed = false;
+                let node = ctx.tree.node_mut(id);
+                node.style_overrides
+                    .insert("button_pressed".into(), StyleValue::Bool(false));
+                node.dirty.insert(DirtyFlags::DISPLAY_LIST);
+                if ev.kind == EventKind::Click {
+                    self.clicks += 1;
+                }
+            }
+            _ => {}
         }
     }
     fn action(&self) -> Option<&str> {

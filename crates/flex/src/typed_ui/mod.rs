@@ -35,19 +35,21 @@
 //! assert_eq!(program.state().count, 1);
 //! ```
 
+use std::borrow::Cow;
 use std::collections::{hash_map::DefaultHasher, HashMap};
 use std::hash::{Hash, Hasher};
 
 use crate::core::{
-    BoxDirection, Color, Component, HAlign, NodeId, Rect, StyleValue, UiRoot, VAlign,
+    BoxDirection, Color, Component, Event, EventKind, HAlign, NodeId, Rect, Size, StyleValue,
+    UiRoot, VAlign,
 };
 use crate::display::skin::input_caret_for_point;
 use crate::flexlib::controls::{prompting_display_text, PromptingTextArea, PromptingTextInput};
 use input::{char_len, input_kind_of};
 use crate::mx::{
-    Application, Button, Canvas, CheckBox, ColorPicker, ComboBox, ControlBar, DataGrid, Form,
-    FormItem, HBox, Label, List, NumericStepper, Panel, RadioButton, Spacer, TextInput, Tile,
-    TitleWindow, ToggleButtonBar, VBox, ViewStack, VRule,
+    Application, ApplicationControlBar, Button, Canvas, CheckBox, ColorPicker, ComboBox,
+    ControlBar, DataGrid, Form, FormItem, HBox, Label, List, NumericStepper, Panel, RadioButton,
+    Spacer, TextInput, Tile, TitleWindow, ToggleButtonBar, VBox, ViewStack, VRule,
 };
 
 pub mod input;
@@ -286,6 +288,10 @@ struct Style {
     font_size: Option<f32>,
     text_align: Option<Align>,
     border: Option<bool>,
+    border_color: Option<Color>,
+    corner_radius: Option<f32>,
+    icon: Option<UiStr>,
+    selected: Option<bool>,
     visible: Option<bool>,
     left: Option<f32>,
     top: Option<f32>,
@@ -310,6 +316,10 @@ impl Default for Style {
             font_size: None,
             text_align: None,
             border: None,
+            border_color: None,
+            corner_radius: None,
+            icon: None,
+            selected: None,
             visible: None,
             left: None,
             top: None,
@@ -335,36 +345,45 @@ impl Style {
         self.font_size.map(f32::to_bits).hash(state);
         self.text_align.hash(state);
         self.border.hash(state);
+        self.border_color.map(|c| c.to_argb()).hash(state);
+        self.corner_radius.map(f32::to_bits).hash(state);
+        self.icon.hash(state);
+        self.selected.hash(state);
         self.visible.hash(state);
         self.left.map(f32::to_bits).hash(state);
         self.top.map(f32::to_bits).hash(state);
     }
 }
 
+/// Declaration string storage: static literals borrow without allocation,
+/// dynamic `String` values (for example `format!` labels) stay owned.
+pub type UiStr = Cow<'static, str>;
+
 enum Kind<Message> {
-    Text { content: String },
-    Button { label: String },
-    Checkbox { label: String, checked: bool },
-    Radio { label: String, selected: bool },
-    TextInput { text: String, prompt: String, multiline: bool },
+    Text { content: UiStr },
+    Button { label: UiStr },
+    Checkbox { label: UiStr, checked: bool },
+    Radio { label: UiStr, selected: bool },
+    TextInput { text: UiStr, prompt: UiStr, multiline: bool },
     Space,
     Column { children: Vec<Element<Message>> },
     Row { children: Vec<Element<Message>> },
-    Panel { title: String, children: Vec<Element<Message>> },
+    Panel { title: UiStr, children: Vec<Element<Message>> },
     VRuler,
-    ComboBox { items: Vec<String>, selected_index: usize },
-    List { items: Vec<String>, selected_index: Option<usize> },
-    ToggleButtonBar { items: Vec<String>, selected_index: Option<usize> },
-    DataGrid { columns: Vec<String>, rows: Vec<Vec<String>>, selected_row: Option<usize> },
+    ComboBox { items: Vec<UiStr>, selected_index: usize },
+    List { items: Vec<UiStr>, selected_index: Option<usize> },
+    ToggleButtonBar { items: Vec<UiStr>, selected_index: Option<usize> },
+    DataGrid { columns: Vec<UiStr>, rows: Vec<Vec<UiStr>>, selected_row: Option<usize> },
     NumericStepper { value: f64, minimum: f64, maximum: f64, step_size: f64 },
     ColorPicker { color: Color },
     Form { children: Vec<Element<Message>> },
-    FormItem { label: String, children: Vec<Element<Message>> },
-    TitleWindow { title: String, children: Vec<Element<Message>> },
+    FormItem { label: UiStr, children: Vec<Element<Message>> },
+    TitleWindow { title: UiStr, children: Vec<Element<Message>> },
     Tile { columns: usize, children: Vec<Element<Message>> },
     Canvas { children: Vec<Element<Message>> },
     ViewStack { selected_index: usize, children: Vec<Element<Message>> },
     ControlBar { children: Vec<Element<Message>> },
+    ApplicationControlBar { children: Vec<Element<Message>> },
     Custom { component: Option<Box<dyn Component>>, children: Vec<Element<Message>> },
 }
 
@@ -390,7 +409,7 @@ pub enum HoverPhase {
 
 /// 类型化视图元素：由控件构造器/宏生成，再通过链式构建器配置样式与事件。
 /// 拖拽处理器：以拖拽阶段与指针相对控件节点左上角的本地坐标生成消息。
-type DragHandler<Message> = Box<dyn Fn(DragPhase, f32, f32) -> Message>;
+type DragHandler<Message> = Box<dyn Fn(DragPhase, f32, f32, bool, bool) -> Message>;
 /// 悬停处理器：以悬停阶段与本地坐标生成消息。
 type HoverHandler<Message> = Box<dyn Fn(HoverPhase, f32, f32) -> Message>;
 /// 鼠标滚轮处理器：`(delta, local_x, local_y)`。delta 为滚轮行数，
@@ -401,7 +420,7 @@ type InputHandler<Message> = Box<dyn Fn(&str) -> Message>;
 
 pub struct Element<Message> {
     /// 稳定标识。同级 keyed 子元素重排时会保留 NodeId 和可原地更新的 Component。
-    key: Option<String>,
+    key: Option<UiStr>,
     kind: Kind<Message>,
     style: Style,
     click: Option<ClickHandler<Message>>,
@@ -431,7 +450,8 @@ fn hash_kind<Message, H: Hasher>(kind: &Kind<Message>, state: &mut H) {
         }
         Kind::Space | Kind::VRuler => {}
         Kind::Column { children } | Kind::Row { children } | Kind::Form { children }
-        | Kind::Canvas { children } | Kind::ControlBar { children } => {
+        | Kind::Canvas { children } | Kind::ControlBar { children }
+        | Kind::ApplicationControlBar { children } => {
             for child in children {
                 element_hash(child).hash(state);
             }
@@ -503,6 +523,329 @@ fn element_hash<Message>(element: &Element<Message>) -> u64 {
     state.finish()
 }
 
+/// Lightweight declaration node produced from an [`Element`] before
+/// reconciliation. It carries only declaration data (no NodeIds, no component
+/// instances except custom escape-hatch components), so rebuilding a view does
+/// not allocate a temporary `UiRoot` / `Component` tree.
+pub(super) struct DeclNode<Message> {
+    pub(super) key: Option<UiStr>,
+    pub(super) kind: DeclKind,
+    pub(super) style: Style,
+    pub(super) click: Option<ClickHandler<Message>>,
+    pub(super) drag: Option<DragHandler<Message>>,
+    pub(super) hover: Option<HoverHandler<Message>>,
+    pub(super) wheel: Option<WheelHandler<Message>>,
+    pub(super) input: Option<InputHandler<Message>>,
+    pub(super) children: Vec<DeclNode<Message>>,
+    /// Fingerprint of this node's own declaration (key, kind fields, style),
+    /// excluding children so a leaf update does not invalidate ancestors.
+    pub(super) local_hash: u64,
+    pub(super) has_input: bool,
+}
+
+/// Flattened declaration kinds corresponding 1:1 with `Kind` variants, with
+/// children lifted into [`DeclNode::children`] and class-specific fields
+/// normalized exactly like the old fresh-tree builder did.
+pub(super) enum DeclKind {
+    Application {
+        direction: BoxDirection,
+        width: f32,
+        height: f32,
+        h_align: HAlign,
+        v_align: VAlign,
+    },
+    Text { content: UiStr },
+    Button { label: UiStr },
+    Checkbox { label: UiStr, checked: bool },
+    Radio { label: UiStr, selected: bool },
+    TextInput { text: UiStr, prompt: UiStr, multiline: bool },
+    Space,
+    VBox { h_align: HAlign, v_align: VAlign },
+    HBox { h_align: HAlign, v_align: VAlign },
+    Panel { title: UiStr },
+    VRuler,
+    ComboBox { items: Vec<UiStr>, selected_index: usize },
+    List { items: Vec<UiStr>, selected_index: Option<usize> },
+    ToggleButtonBar { items: Vec<UiStr>, selected_index: Option<usize> },
+    DataGrid { columns: Vec<UiStr>, rows: Vec<Vec<UiStr>>, selected_row: Option<usize> },
+    NumericStepper { value: f64, minimum: f64, maximum: f64, step_size: f64 },
+    ColorPicker { color: Color },
+    Form,
+    FormItem { label: UiStr },
+    TitleWindow { title: UiStr },
+    Tile { columns: usize },
+    Canvas,
+    ViewStack { selected_index: usize },
+    ControlBar,
+    ApplicationControlBar,
+    Custom { component: Option<Box<dyn Component>> },
+}
+
+fn element_local_hash<Message>(element: &Element<Message>) -> u64 {
+    use std::mem::discriminant;
+    let mut state = DefaultHasher::new();
+    element.key.hash(&mut state);
+    discriminant(&element.kind).hash(&mut state);
+    match &element.kind {
+        Kind::Text { content } => content.hash(&mut state),
+        Kind::Button { label } => label.hash(&mut state),
+        Kind::Checkbox { label, checked } => {
+            label.hash(&mut state);
+            checked.hash(&mut state);
+        }
+        Kind::Radio { label, selected } => {
+            label.hash(&mut state);
+            selected.hash(&mut state);
+        }
+        Kind::TextInput { text, prompt, multiline } => {
+            text.hash(&mut state);
+            prompt.hash(&mut state);
+            multiline.hash(&mut state);
+        }
+        Kind::Space | Kind::VRuler => {}
+        Kind::Column { .. }
+        | Kind::Row { .. }
+        | Kind::Form { .. }
+        | Kind::Canvas { .. }
+        | Kind::ControlBar { .. }
+        | Kind::ApplicationControlBar { .. } => {}
+        Kind::Panel { title, .. } => title.hash(&mut state),
+        Kind::ComboBox { items, selected_index } => {
+            items.hash(&mut state);
+            selected_index.hash(&mut state);
+        }
+        Kind::List { items, selected_index }
+        | Kind::ToggleButtonBar { items, selected_index } => {
+            items.hash(&mut state);
+            selected_index.hash(&mut state);
+        }
+        Kind::DataGrid { columns, rows, selected_row } => {
+            columns.hash(&mut state);
+            rows.hash(&mut state);
+            selected_row.hash(&mut state);
+        }
+        Kind::NumericStepper { value, minimum, maximum, step_size } => {
+            value.to_bits().hash(&mut state);
+            minimum.to_bits().hash(&mut state);
+            maximum.to_bits().hash(&mut state);
+            step_size.to_bits().hash(&mut state);
+        }
+        Kind::ColorPicker { color } => color.to_argb().hash(&mut state),
+        Kind::FormItem { label, .. } | Kind::TitleWindow { title: label, .. } => {
+            label.hash(&mut state);
+        }
+        Kind::Tile { columns, .. } => columns.hash(&mut state),
+        Kind::ViewStack { selected_index, .. } => selected_index.hash(&mut state),
+        Kind::Custom { component, .. } => {
+            match component {
+                // The root view hash still includes the instance pointer and
+                // forces reconciliation. The local declaration hash must not:
+                // update_from_with_status detects actual property changes.
+                Some(component) => component.class_name().hash(&mut state),
+                None => 0usize.hash(&mut state),
+            }
+        }
+    }
+    element.style.hash_into(&mut state);
+    state.finish()
+}
+
+fn decl_from_element<Message>(element: Element<Message>) -> DeclNode<Message> {
+    let local_hash = element_local_hash(&element);
+    let Element { key, kind, style, click, drag, hover, wheel, input } = element;
+    let (kind, child_elements): (DeclKind, Vec<Element<Message>>) = match kind {
+        Kind::Text { content } => (DeclKind::Text { content }, Vec::new()),
+        Kind::Button { label } => (DeclKind::Button { label }, Vec::new()),
+        Kind::Checkbox { label, checked } => {
+            (DeclKind::Checkbox { label, checked }, Vec::new())
+        }
+        Kind::Radio { label, selected } => {
+            (DeclKind::Radio { label, selected }, Vec::new())
+        }
+        Kind::TextInput { text, prompt, multiline } => (
+            DeclKind::TextInput { text, prompt, multiline },
+            Vec::new(),
+        ),
+        Kind::Space => (DeclKind::Space, Vec::new()),
+        Kind::Column { children } => (
+            DeclKind::VBox {
+                h_align: style.align_x.h(),
+                v_align: style.align_y.v(),
+            },
+            children,
+        ),
+        Kind::Row { children } => (
+            DeclKind::HBox {
+                h_align: style.align_x.h(),
+                v_align: style.align_y.v(),
+            },
+            children,
+        ),
+        Kind::Panel { title, children } => (DeclKind::Panel { title }, children),
+        Kind::VRuler => (DeclKind::VRuler, Vec::new()),
+        Kind::ComboBox { items, selected_index } => {
+            let selected_index = selected_index.min(items.len().saturating_sub(1));
+            (DeclKind::ComboBox { items, selected_index }, Vec::new())
+        }
+        Kind::List { items, selected_index } => {
+            let selected_index = selected_index.filter(|i| *i < items.len());
+            (DeclKind::List { items, selected_index }, Vec::new())
+        }
+        Kind::ToggleButtonBar { items, selected_index } => {
+            let selected_index = selected_index.filter(|i| *i < items.len());
+            (
+                DeclKind::ToggleButtonBar { items, selected_index },
+                Vec::new(),
+            )
+        }
+        Kind::DataGrid { columns, rows, selected_row } => {
+            let selected_row = selected_row.filter(|i| *i < rows.len());
+            (
+                DeclKind::DataGrid { columns, rows, selected_row },
+                Vec::new(),
+            )
+        }
+        Kind::NumericStepper { value, minimum, maximum, step_size } => {
+            let value = value.clamp(minimum.min(maximum), maximum.max(minimum));
+            (
+                DeclKind::NumericStepper { value, minimum, maximum, step_size },
+                Vec::new(),
+            )
+        }
+        Kind::ColorPicker { color } => (DeclKind::ColorPicker { color }, Vec::new()),
+        Kind::Form { children } => (DeclKind::Form, children),
+        Kind::FormItem { label, children } => (DeclKind::FormItem { label }, children),
+        Kind::TitleWindow { title, children } => (DeclKind::TitleWindow { title }, children),
+        Kind::Tile { columns, children } => {
+            (DeclKind::Tile { columns: columns.max(1) }, children)
+        }
+        Kind::Canvas { children } => (DeclKind::Canvas, children),
+        Kind::ViewStack { selected_index, children } => {
+            let selected_index = if children.is_empty() {
+                selected_index
+            } else {
+                selected_index.min(children.len() - 1)
+            };
+            (DeclKind::ViewStack { selected_index }, children)
+        }
+        Kind::ControlBar { children } => (DeclKind::ControlBar, children),
+        Kind::ApplicationControlBar { children } => {
+            (DeclKind::ApplicationControlBar, children)
+        }
+        Kind::Custom { component, children } => (DeclKind::Custom { component }, children),
+    };
+    let children: Vec<DeclNode<Message>> =
+        child_elements.into_iter().map(decl_from_element).collect();
+    let has_input = matches!(kind, DeclKind::TextInput { .. })
+        || children.iter().any(|child| child.has_input);
+    DeclNode {
+        key,
+        kind,
+        style,
+        click,
+        drag,
+        hover,
+        wheel,
+        input,
+        children,
+        local_hash,
+        has_input,
+    }
+}
+
+fn decl_from_root<Message>(
+    element: Element<Message>,
+    width: f32,
+    height: f32,
+) -> DeclNode<Message> {
+    let local_hash = element_local_hash(&element);
+    let Element { key, kind, style, click, drag, hover, wheel, input } = element;
+    match kind {
+        Kind::Column { children } => {
+            let kind = DeclKind::Application {
+                direction: BoxDirection::Vertical,
+                width,
+                height,
+                h_align: style.align_x.h(),
+                v_align: style.align_y.v(),
+            };
+            let children: Vec<DeclNode<Message>> =
+                children.into_iter().map(decl_from_element).collect();
+            let has_input = children.iter().any(|child| child.has_input);
+            DeclNode {
+                key,
+                kind,
+                style,
+                click,
+                drag,
+                hover,
+                wheel,
+                input,
+                children,
+                local_hash,
+                has_input,
+            }
+        }
+        Kind::Row { children } => {
+            let kind = DeclKind::Application {
+                direction: BoxDirection::Horizontal,
+                width,
+                height,
+                h_align: style.align_x.h(),
+                v_align: style.align_y.v(),
+            };
+            let children: Vec<DeclNode<Message>> =
+                children.into_iter().map(decl_from_element).collect();
+            let has_input = children.iter().any(|child| child.has_input);
+            DeclNode {
+                key,
+                kind,
+                style,
+                click,
+                drag,
+                hover,
+                wheel,
+                input,
+                children,
+                local_hash,
+                has_input,
+            }
+        }
+        kind => {
+            let child = decl_from_element(Element {
+                key,
+                kind,
+                style,
+                click,
+                drag,
+                hover,
+                wheel,
+                input,
+            });
+            let has_input = child.has_input;
+            DeclNode {
+                key: None,
+                kind: DeclKind::Application {
+                    direction: BoxDirection::Vertical,
+                    width,
+                    height,
+                    h_align: HAlign::Center,
+                    v_align: VAlign::Middle,
+                },
+                style: Style::default(),
+                click: None,
+                drag: None,
+                hover: None,
+                wheel: None,
+                input: None,
+                children: vec![child],
+                local_hash: 0,
+                has_input,
+            }
+        }
+    }
+}
+
 impl<Message> Element<Message> {
     fn new(kind: Kind<Message>) -> Self {
         Self {
@@ -518,7 +861,7 @@ impl<Message> Element<Message> {
     }
 
     ///设置稳定 key。key 只需在同级兄弟之间唯一；重排时保留对应节点身份。
-    pub fn key(mut self, key: impl Into<String>) -> Self {
+    pub fn key(mut self, key: impl Into<UiStr>) -> Self {
         self.key = Some(key.into());
         self
     }
@@ -639,6 +982,24 @@ impl<Message> Element<Message> {
         self
     }
 
+    /// 边框颜色。
+    pub fn border_color(mut self, color: Color) -> Self {
+        self.style.border_color = Some(color);
+        self
+    }
+
+    /// 圆角半径（px）。
+    pub fn corner_radius(mut self, radius: f32) -> Self {
+        self.style.corner_radius = Some(radius);
+        self
+    }
+
+    /// 按钮图标名（如 `zoom_in` / `zoom_out` / `icon_refresh`）。
+    pub fn icon(mut self, name: impl Into<UiStr>) -> Self {
+        self.style.icon = Some(name.into());
+        self
+    }
+
     /// 是否参与布局与绘制。
     pub fn visible(mut self, visible: bool) -> Self {
         self.style.visible = Some(visible);
@@ -701,7 +1062,7 @@ impl<Message> Element<Message> {
     /// 按下时立即发送一次消息，拖动过程中持续发送，适合 Slider / 滚动画布等拖拽控件。
     /// 连续快速第二次按下（双击）也按一次“按下”处理，保持原有拖拽控件行为不变。
     pub fn on_drag_at(mut self, f: impl Fn(f32, f32) -> Message + 'static) -> Self {
-        self.drag = Some(Box::new(move |phase, x, y| {
+        self.drag = Some(Box::new(move |phase, x, y, _shift, _ctrl| {
             let _ = phase;
             f(x, y)
         }));
@@ -712,6 +1073,16 @@ impl<Message> Element<Message> {
     ///
     /// 适合窗口标题栏拖动、缩放手柄、双击标题栏最大化/还原等需要区分按下/移动/抬起的控件。
     pub fn on_drag(mut self, f: impl Fn(DragPhase, f32, f32) -> Message + 'static) -> Self {
+        self.drag = Some(Box::new(move |phase, x, y, _shift, _ctrl| f(phase, x, y)));
+        self
+    }
+
+    /// 与 [`on_drag`] 相同，同时把 Shift/Ctrl 修饰键传给处理器（适合地图框选、
+    /// 叠加选择与拖拽平移共存的画布控件）。
+    pub fn on_drag_mod(
+        mut self,
+        f: impl Fn(DragPhase, f32, f32, bool, bool) -> Message + 'static,
+    ) -> Self {
         self.drag = Some(Box::new(f));
         self
     }
@@ -763,16 +1134,18 @@ impl<Message> Element<Message> {
         self
     }
 
-    /// 设置 RadioButton 的选中状态。
+    /// 设置 RadioButton / Button 的选中状态。
     pub fn selected(mut self, selected: bool) -> Self {
-        if let Kind::Radio { selected: s, .. } = &mut self.kind {
-            *s = selected;
+        match &mut self.kind {
+            Kind::Radio { selected: s, .. } => *s = selected,
+            Kind::Button { .. } => self.style.selected = Some(selected),
+            _ => {}
         }
         self
     }
 
     /// 设置 TextInput / TextArea 的当前文本。
-    pub fn value(mut self, text: impl Into<String>) -> Self {
+    pub fn value(mut self, text: impl Into<UiStr>) -> Self {
         if let Kind::TextInput { text: t, .. } = &mut self.kind {
             *t = text.into();
         }
@@ -781,38 +1154,38 @@ impl<Message> Element<Message> {
 }
 
 /// 文本标签（`mx.controls.Label`）。
-pub fn text<Message>(content: impl Into<String>) -> Element<Message> {
+pub fn text<Message>(content: impl Into<UiStr>) -> Element<Message> {
     Element::new(Kind::Text { content: content.into() })
 }
 
 /// 按钮（`mx.controls.Button`），配合 [`Element::on_press`] 发送消息。
-pub fn button<Message>(label: impl Into<String>) -> Element<Message> {
+pub fn button<Message>(label: impl Into<UiStr>) -> Element<Message> {
     Element::new(Kind::Button { label: label.into() })
 }
 
 /// 复选框（`mx.controls.CheckBox`）。
-pub fn checkbox<Message>(label: impl Into<String>) -> Element<Message> {
+pub fn checkbox<Message>(label: impl Into<UiStr>) -> Element<Message> {
     Element::new(Kind::Checkbox { label: label.into(), checked: false })
 }
 
 /// 单选框（`mx.controls.RadioButton`）。
-pub fn radio<Message>(label: impl Into<String>) -> Element<Message> {
+pub fn radio<Message>(label: impl Into<UiStr>) -> Element<Message> {
     Element::new(Kind::Radio { label: label.into(), selected: false })
 }
 
 /// 单行文本输入框（`mx.controls.TextInput`）。
-pub fn text_input<Message>(prompt: impl Into<String>) -> Element<Message> {
+pub fn text_input<Message>(prompt: impl Into<UiStr>) -> Element<Message> {
     Element::new(Kind::TextInput {
-        text: String::new(),
+        text: UiStr::Borrowed(""),
         prompt: prompt.into(),
         multiline: false,
     })
 }
 
 /// 多行文本域（`mx.controls.TextArea`，由 TextInput::multiline 实现）。
-pub fn text_area<Message>(prompt: impl Into<String>) -> Element<Message> {
+pub fn text_area<Message>(prompt: impl Into<UiStr>) -> Element<Message> {
     Element::new(Kind::TextInput {
-        text: String::new(),
+        text: UiStr::Borrowed(""),
         prompt: prompt.into(),
         multiline: true,
     })
@@ -839,7 +1212,7 @@ pub fn container<Message>(child: Element<Message>) -> Element<Message> {
 }
 
 /// 带标题栏的面板（`mx.containers.Panel`），子元素从标题栏下方依次排布。
-pub fn panel<Message>(title: impl Into<String>, children: Vec<Element<Message>>) -> Element<Message> {
+pub fn panel<Message>(title: impl Into<UiStr>, children: Vec<Element<Message>>) -> Element<Message> {
     Element::new(Kind::Panel { title: title.into(), children })
 }
 
@@ -852,7 +1225,7 @@ pub fn vruler<Message>() -> Element<Message> {
 pub fn combo_box<Message, I, S>(items: I, selected_index: usize) -> Element<Message>
 where
     I: IntoIterator<Item = S>,
-    S: Into<String>,
+    S: Into<UiStr>,
 {
     Element::new(Kind::ComboBox {
         items: items.into_iter().map(Into::into).collect(),
@@ -864,7 +1237,7 @@ where
 pub fn list<Message, I, S>(items: I, selected: Option<usize>) -> Element<Message>
 where
     I: IntoIterator<Item = S>,
-    S: Into<String>,
+    S: Into<UiStr>,
 {
     Element::new(Kind::List {
         items: items.into_iter().map(Into::into).collect(),
@@ -876,7 +1249,7 @@ where
 pub fn toggle_button_bar<Message, I, S>(items: I, selected: Option<usize>) -> Element<Message>
 where
     I: IntoIterator<Item = S>,
-    S: Into<String>,
+    S: Into<UiStr>,
 {
     Element::new(Kind::ToggleButtonBar {
         items: items.into_iter().map(Into::into).collect(),
@@ -892,10 +1265,10 @@ pub fn data_grid<Message, C, S1, R, Row, S2>(
 ) -> Element<Message>
 where
     C: IntoIterator<Item = S1>,
-    S1: Into<String>,
+    S1: Into<UiStr>,
     R: IntoIterator<Item = Row>,
     Row: IntoIterator<Item = S2>,
-    S2: Into<String>,
+    S2: Into<UiStr>,
 {
     Element::new(Kind::DataGrid {
         columns: columns.into_iter().map(Into::into).collect(),
@@ -929,7 +1302,7 @@ pub fn form<Message>(children: Vec<Element<Message>>) -> Element<Message> {
 
 /// 表单项（`mx.containers.FormItem`），上方显示标签、下方排布子元素。
 pub fn form_item<Message>(
-    label: impl Into<String>,
+    label: impl Into<UiStr>,
     children: Vec<Element<Message>>,
 ) -> Element<Message> {
     Element::new(Kind::FormItem { label: label.into(), children })
@@ -937,7 +1310,7 @@ pub fn form_item<Message>(
 
 /// 标题窗口（`mx.containers.TitleWindow`）。
 pub fn title_window<Message>(
-    title: impl Into<String>,
+    title: impl Into<UiStr>,
     children: Vec<Element<Message>>,
 ) -> Element<Message> {
     Element::new(Kind::TitleWindow { title: title.into(), children })
@@ -964,6 +1337,11 @@ pub fn view_stack<Message>(
 /// 控制栏（`mx.containers.ControlBar`）。
 pub fn control_bar<Message>(children: Vec<Element<Message>>) -> Element<Message> {
     Element::new(Kind::ControlBar { children })
+}
+
+/// 应用控制栏（`mx.containers.ApplicationControlBar`）：横向单行、默认浅蓝渐变。
+pub fn application_control_bar<Message>(children: Vec<Element<Message>>) -> Element<Message> {
+    Element::new(Kind::ApplicationControlBar { children })
 }
 
 /// 自定义 Flexlib 组件逃生口：任何实现了 [`Component`] 的组件都可以接入类型化视图。
@@ -1054,6 +1432,23 @@ fn apply_style(root: &mut UiRoot, id: NodeId, style: &Style) {
     if let Some(border) = style.border {
         n.border_style = Some(if border { "solid".into() } else { "none".into() });
     }
+    if let Some(color) = style.border_color {
+        n.style_overrides.insert(
+            "borderColor".into(),
+            StyleValue::Number((color.to_argb() & 0x00FF_FFFF) as f32),
+        );
+    }
+    if let Some(radius) = style.corner_radius {
+        n.style_overrides
+            .insert("cornerRadius".into(), StyleValue::Number(radius));
+    }
+    if let Some(icon) = &style.icon {
+        n.style_overrides
+            .insert("icon".into(), StyleValue::Str(icon.as_ref().to_string()));
+    }
+    if let Some(selected) = style.selected {
+        n.selected = selected;
+    }
     if let Some(visible) = style.visible {
         n.visible = visible;
     }
@@ -1066,7 +1461,170 @@ fn apply_style(root: &mut UiRoot, id: NodeId, style: &Style) {
     n.dirty.insert(crate::core::DirtyFlags::ALL);
 }
 
-/// 构建阶段收集的事件处理器表（节点 id 由本次构建决定）。
+/// Return whether a text-bearing component's declaration field already equals
+/// `text`. `None` means the component type is not a supported text holder.
+fn component_text_matches(component: &dyn Component, text: &str) -> Option<bool> {
+    let any = component.as_any()?;
+    if let Some(v) = any.downcast_ref::<Label>() {
+        return Some(v.text == text);
+    }
+    if let Some(v) = any.downcast_ref::<Button>() {
+        return Some(v.label == text);
+    }
+    if let Some(v) = any.downcast_ref::<CheckBox>() {
+        return Some(v.label == text);
+    }
+    if let Some(v) = any.downcast_ref::<RadioButton>() {
+        return Some(v.label == text);
+    }
+    if let Some(v) = any.downcast_ref::<Panel>() {
+        return Some(v.title == text);
+    }
+    if let Some(v) = any.downcast_ref::<FormItem>() {
+        return Some(v.label == text);
+    }
+    if let Some(v) = any.downcast_ref::<TitleWindow>() {
+        return Some(v.title == text);
+    }
+    None
+}
+
+/// Update a text-bearing component and its retained node from a reactive
+/// binding. Used by code generated from MXML and by custom bindings.
+pub fn apply_text_property(root: &mut UiRoot, id: NodeId, text: &str) {
+    if let Some(component) = root.component_mut(id) {
+        if let Some(any) = component.as_any_mut() {
+            if let Some(v) = any.downcast_mut::<Label>() {
+                v.text = text.to_string();
+            } else if let Some(v) = any.downcast_mut::<Button>() {
+                v.label = text.to_string();
+            } else if let Some(v) = any.downcast_mut::<CheckBox>() {
+                v.label = text.to_string();
+            } else if let Some(v) = any.downcast_mut::<RadioButton>() {
+                v.label = text.to_string();
+            } else if let Some(v) = any.downcast_mut::<Panel>() {
+                v.title = text.to_string();
+            } else if let Some(v) = any.downcast_mut::<FormItem>() {
+                v.label = text.to_string();
+            } else if let Some(v) = any.downcast_mut::<TitleWindow>() {
+                v.title = text.to_string();
+            }
+        }
+    }
+    let node = root.tree.node_mut(id);
+    node.text = text.to_string();
+    node.dirty.insert(crate::core::DirtyFlags::ALL);
+}
+
+/// Allocation-free comparison before applying a reactive text update. Returns
+/// true only when the component or node actually changes.
+pub fn set_text_if_changed(root: &mut UiRoot, id: NodeId, text: &str) -> bool {
+    if !root.tree.is_alive(id) {
+        return false;
+    }
+    let node_same = root.tree.node(id).text == text;
+    let component_same = root
+        .component(id)
+        .and_then(|component| component_text_matches(component, text))
+        .unwrap_or(false);
+    if node_same && component_same {
+        return false;
+    }
+    apply_text_property(root, id, text);
+    true
+}
+
+/// Update an input component's displayed value from a reactive `value`
+/// binding without going through a full view rebuild.
+pub fn apply_input_value_property(root: &mut UiRoot, id: NodeId, text: &str) {
+    let mut shown = text.to_string();
+    let mut input_prompt: Option<bool> = None;
+    if let Some(component) = root.component_mut(id) {
+        if let Some(any) = component.as_any_mut() {
+            if let Some(t) = any.downcast_mut::<TextInput>() {
+                t.text = text.to_string();
+                shown = if t.text.is_empty() {
+                    if t.focused { String::new() } else { t.prompt.clone() }
+                } else {
+                    t.text.clone()
+                };
+                input_prompt = Some(t.text.is_empty() && !t.prompt.is_empty() && !t.focused);
+            } else if let Some(t) = any.downcast_mut::<PromptingTextInput>() {
+                t.text = text.to_string();
+                shown = prompting_display_text(
+                    &t.text,
+                    &t.prompt,
+                    t.focused,
+                    t.display_as_password,
+                );
+            } else if let Some(t) = any.downcast_mut::<PromptingTextArea>() {
+                t.text = text.to_string();
+                shown = prompting_display_text(
+                    &t.text,
+                    &t.prompt,
+                    t.focused,
+                    t.display_as_password,
+                );
+            }
+        }
+    }
+    let node = root.tree.node_mut(id);
+    node.text = shown;
+    if let Some(prompt_only) = input_prompt {
+        node.style_overrides
+            .insert("input_prompt".into(), StyleValue::Bool(prompt_only));
+    }
+    node.dirty.insert(crate::core::DirtyFlags::ALL);
+}
+
+/// Compare first and only touch an input node when its bound value changed.
+pub fn set_input_value_if_changed(root: &mut UiRoot, id: NodeId, text: &str) -> bool {
+    if !root.tree.is_alive(id) {
+        return false;
+    }
+    if let Some(component) = root.component(id) {
+        if let Some(t) = component.as_any().and_then(|a| a.downcast_ref::<TextInput>()) {
+            let shown = if text.is_empty() {
+                if t.focused { "" } else { t.prompt.as_str() }
+            } else {
+                text
+            };
+            if t.text == text && root.tree.node(id).text == shown {
+                return false;
+            }
+        } else if let Some(t) = component
+            .as_any()
+            .and_then(|a| a.downcast_ref::<PromptingTextInput>())
+        {
+            let shown = prompting_display_text(
+                text,
+                &t.prompt,
+                t.focused,
+                t.display_as_password,
+            );
+            if t.text == text && root.tree.node(id).text == shown {
+                return false;
+            }
+        } else if let Some(t) = component
+            .as_any()
+            .and_then(|a| a.downcast_ref::<PromptingTextArea>())
+        {
+            let shown = prompting_display_text(
+                text,
+                &t.prompt,
+                t.focused,
+                t.display_as_password,
+            );
+            if t.text == text && root.tree.node(id).text == shown {
+                return false;
+            }
+        }
+    }
+    apply_input_value_property(root, id, text);
+    true
+}
+
+/// 构建阶段收集的事件处理器表（节点 id 由本次构建决定）。/// 构建阶段收集的事件处理器表（节点 id 由本次构建决定）。
 struct UiHandlers<Message> {
     clicks: HashMap<NodeId, ClickHandler<Message>>,
     drags: HashMap<NodeId, DragHandler<Message>>,
@@ -1098,12 +1656,12 @@ fn mount_element<Message>(
     let (id, children): (NodeId, Vec<Element<Message>>) = match kind {
         Kind::Text { content } => {
             let fs = style.font_size.unwrap_or(14.0);
-            let id = root.mount(Some(Box::new(Label::new(content).font_size(fs))), parent);
+            let id = root.mount(Some(Box::new(Label::new(content.into_owned()).font_size(fs))), parent);
             apply_style(root, id, &style);
             (id, vec![])
         }
         Kind::Button { label } => {
-            let mut b = Button::new(label);
+            let mut b = Button::new(label.into_owned());
             if let Some(fs) = style.font_size {
                 b.font_size = fs;
             }
@@ -1112,7 +1670,7 @@ fn mount_element<Message>(
             (id, vec![])
         }
         Kind::Checkbox { label, checked } => {
-            let mut c = CheckBox::new(label);
+            let mut c = CheckBox::new(label.into_owned());
             c.selected = checked;
             if let Some(fs) = style.font_size {
                 c.font_size = fs;
@@ -1122,7 +1680,7 @@ fn mount_element<Message>(
             (id, vec![])
         }
         Kind::Radio { label, selected } => {
-            let mut r = RadioButton::new(label);
+            let mut r = RadioButton::new(label.into_owned());
             r.selected = selected;
             if let Some(fs) = style.font_size {
                 r.font_size = fs;
@@ -1133,8 +1691,8 @@ fn mount_element<Message>(
         }
         Kind::TextInput { text, prompt, multiline } => {
             let mut t = TextInput::new(multiline);
-            t.text = text;
-            t.prompt = prompt;
+            t.text = text.into_owned();
+            t.prompt = prompt.into_owned();
             if let Some(fs) = style.font_size {
                 t.font_size = fs;
             }
@@ -1164,7 +1722,7 @@ fn mount_element<Message>(
             (id, children)
         }
         Kind::Panel { title, children } => {
-            let id = root.mount(Some(Box::new(Panel::new(title))), parent);
+            let id = root.mount(Some(Box::new(Panel::new(title.into_owned()))), parent);
             apply_style(root, id, &style);
             (id, children)
         }
@@ -1175,7 +1733,7 @@ fn mount_element<Message>(
         }
         Kind::ComboBox { items, selected_index } => {
             let mut c = ComboBox::new();
-            c.items = items;
+            c.items = items.into_iter().map(Cow::into_owned).collect();
             c.selected_index = selected_index.min(c.items.len().saturating_sub(1));
             if let Some(fs) = style.font_size {
                 c.font_size = fs;
@@ -1186,7 +1744,7 @@ fn mount_element<Message>(
         }
         Kind::List { items, selected_index } => {
             let mut l = List::new();
-            l.items = items;
+            l.items = items.into_iter().map(Cow::into_owned).collect();
             l.selected_index = selected_index.filter(|i| *i < l.items.len());
             if let Some(fs) = style.font_size {
                 l.font_size = fs;
@@ -1197,7 +1755,7 @@ fn mount_element<Message>(
         }
         Kind::ToggleButtonBar { items, selected_index } => {
             let mut b = ToggleButtonBar::new();
-            b.items = items;
+            b.items = items.into_iter().map(Cow::into_owned).collect();
             b.selected_index = selected_index.filter(|i| *i < b.items.len());
             if let Some(fs) = style.font_size {
                 b.font_size = fs;
@@ -1208,8 +1766,11 @@ fn mount_element<Message>(
         }
         Kind::DataGrid { columns, rows, selected_row } => {
             let mut g = DataGrid::new();
-            g.columns = columns;
-            g.rows = rows;
+            g.columns = columns.into_iter().map(Cow::into_owned).collect();
+            g.rows = rows
+                .into_iter()
+                .map(|r| r.into_iter().map(Cow::into_owned).collect())
+                .collect();
             g.selected_row = selected_row.filter(|i| *i < g.rows.len());
             let id = root.mount(Some(Box::new(g)), parent);
             apply_style(root, id, &style);
@@ -1239,14 +1800,14 @@ fn mount_element<Message>(
         }
         Kind::FormItem { label, children } => {
             let mut item = FormItem::new();
-            item.label = label;
+            item.label = label.into_owned();
             let id = root.mount(Some(Box::new(item)), parent);
             apply_style(root, id, &style);
             (id, children)
         }
         Kind::TitleWindow { title, children } => {
             let mut w = TitleWindow::new();
-            w.title = title;
+            w.title = title.into_owned();
             let id = root.mount(Some(Box::new(w)), parent);
             apply_style(root, id, &style);
             (id, children)
@@ -1278,6 +1839,11 @@ fn mount_element<Message>(
             apply_style(root, id, &style);
             (id, children)
         }
+        Kind::ApplicationControlBar { children } => {
+            let id = root.mount(Some(Box::new(ApplicationControlBar::new())), parent);
+            apply_style(root, id, &style);
+            (id, children)
+        }
         Kind::Custom { component, children } => {
             let id = root.mount(component, parent);
             apply_style(root, id, &style);
@@ -1287,7 +1853,7 @@ fn mount_element<Message>(
 
     {
         let node = root.tree.node_mut(id);
-        node.key = key;
+        node.key = key.map(Cow::into_owned);
         node.typed_element = true;
         node.declaration_hash = declaration_hash;
     }
@@ -1327,7 +1893,7 @@ fn build_ui<Message>(
                 .with_align(style.align_x.h(), style.align_y.v());
             let id = root.mount(Some(Box::new(app)), None);
             apply_style(&mut root, id, &style);
-            root.tree.node_mut(id).key = key.clone();
+            root.tree.node_mut(id).key = key.as_ref().map(|k| k.to_string());
             root.tree.node_mut(id).typed_element = true;
             root.tree.node_mut(id).declaration_hash = root_hash;
             if let Some(handler) = click { handlers.clicks.insert(id, handler); }
@@ -1345,7 +1911,7 @@ fn build_ui<Message>(
                 .with_align(style.align_x.h(), style.align_y.v());
             let id = root.mount(Some(Box::new(app)), None);
             apply_style(&mut root, id, &style);
-            root.tree.node_mut(id).key = key.clone();
+            root.tree.node_mut(id).key = key.as_ref().map(|k| k.to_string());
             root.tree.node_mut(id).typed_element = true;
             root.tree.node_mut(id).declaration_hash = root_hash;
             if let Some(handler) = click { handlers.clicks.insert(id, handler); }
@@ -1472,6 +2038,8 @@ pub struct Program<State, Message> {
     hovers: HashMap<NodeId, HoverHandler<Message>>,
     wheels: HashMap<NodeId, WheelHandler<Message>>,
     active_drag: Option<ActiveDrag>,
+    /// Node currently held in the pressed visual state.
+    pressed_node: Option<NodeId>,
     hover_id: Option<NodeId>,
     /// 最近一次拖拽控件上的按下记录，用于识别双击。
     last_press: Option<(f64, NodeId, &'static str, f32, f32)>,
@@ -1489,6 +2057,8 @@ pub struct Program<State, Message> {
     height: f32,
     /// 是否已经完成第一次 view 构建；之后复用同一个 UiRoot/NodeId arena。
     has_view: bool,
+    /// Fingerprint of the complete last declaration tree (for fast-path skip).
+    last_view_hash: u64,
     /// 等待宿主消费的脏区域；None 表示没有待重绘内容。
     pending_dirty_rect: Option<Rect>,
     pending_full_repaint: bool,
@@ -1496,6 +2066,20 @@ pub struct Program<State, Message> {
     bindings: Vec<(BindingId, Box<dyn reactive::BindingOps<State>>)>,
     next_binding: BindingId,
     reactive_mode: bool,
+    /// Generated no-diff hook: applies state changes directly to retained
+    /// nodes and pushes changed NodeIds into the reusable scratch vector.
+    after_update: Option<Box<dyn FnMut(&mut State, &mut UiRoot, &mut Vec<NodeId>)>>,
+    changed_scratch: Vec<NodeId>,
+    /// Field mask supplied to `send_with_dirty_mask`; defaults to all bits so
+    /// ordinary `send` preserves the poll-every-binding behavior.
+    pending_dirty_mask: u64,
+    /// Inverted index: bit index -> indices of masked bindings triggered by it.
+    binding_buckets: Vec<Vec<usize>>,
+    /// Indices of bindings that must always be polled (`bind` default mask).
+    binding_always: Vec<usize>,
+    /// Dedup stamps for a multi-bit dirty mask touching one binding twice.
+    binding_seen: Vec<u64>,
+    binding_epoch: u64,
 }
 
 impl<State, Message> Program<State, Message>
@@ -1532,6 +2116,7 @@ where
             hovers: HashMap::new(),
             wheels: HashMap::new(),
             active_drag: None,
+            pressed_node: None,
             hover_id: None,
             last_press: None,
             double_click_ms: 500,
@@ -1545,11 +2130,19 @@ where
             width,
             height,
             has_view: false,
+            last_view_hash: 0,
             pending_dirty_rect: None,
             pending_full_repaint: false,
             bindings: Vec::new(),
             next_binding: 0,
             reactive_mode: false,
+            after_update: None,
+            changed_scratch: Vec::new(),
+            pending_dirty_mask: u64::MAX,
+            binding_buckets: vec![Vec::new(); 64],
+            binding_always: Vec::new(),
+            binding_seen: Vec::new(),
+            binding_epoch: 0,
         };
         program.rebuild();
         program
@@ -1575,6 +2168,78 @@ where
     /// 根节点 id（固定为 Flex 树的 0）。
     pub fn root_id(&self) -> NodeId {
         0
+    }
+
+    /// Look up a retained node by its stable key. Intended for setup code
+    /// generated from MXML (`Widgets` handle capture), not per-frame lookups.
+    pub fn node_by_key(&self, key: &str) -> Option<NodeId> {
+        self.root.tree.find_by_key(key)
+    }
+
+    /// Install a generated no-diff post-update hook. After `update()` mutates
+    /// state, the hook applies only the affected properties directly to the
+    /// retained tree and records changed node IDs; `view()` and reconciliation
+    /// are skipped entirely for message dispatch. Keep cleanup/fallback logic in
+    /// the hook for any dynamic structure not covered by direct bindings.
+    pub fn set_after_update<F>(&mut self, hook: F)
+    where
+        F: FnMut(&mut State, &mut UiRoot, &mut Vec<NodeId>) + 'static,
+    {
+        self.after_update = Some(Box::new(hook));
+    }
+
+    pub fn clear_after_update(&mut self) {
+        self.after_update = None;
+    }
+
+    pub fn has_after_update(&self) -> bool {
+        self.after_update.is_some()
+    }
+
+    fn sync_input_slot_for_node(&mut self, id: NodeId) {
+        if input_kind_of(self.root.tree.node(id).class_name).is_none() {
+            return;
+        }
+        let Some(index) = self.input_nodes.iter().position(|n| *n == id) else {
+            return;
+        };
+        let Some(slot) = self.inputs.get_mut(index) else {
+            return;
+        };
+        let Some((_, _, text, _)) = read_input_info(&self.root, id) else {
+            return;
+        };
+        if slot.text != text || slot.baseline != text {
+            slot.text = text.clone();
+            slot.baseline = text;
+            slot.clamp();
+        }
+    }
+
+    fn run_after_update(&mut self) {
+        let Some(mut hook) = self.after_update.take() else {
+            return;
+        };
+        let mut changed = std::mem::take(&mut self.changed_scratch);
+        changed.clear();
+        hook(&mut self.state, &mut self.root, &mut changed);
+        self.after_update = Some(hook);
+        if changed.is_empty() {
+            self.changed_scratch = changed;
+            return;
+        }
+        self.root.validate();
+        let mut rects = Vec::new();
+        for &id in &changed {
+            if self.root.tree.is_alive(id) {
+                self.sync_input_slot_for_node(id);
+                rects.push(self.root.tree.local_rect(id));
+            }
+        }
+        for rect in rects {
+            self.note_repaint(rect, false);
+        }
+        self.changed_scratch = changed;
     }
 
     fn note_repaint(&mut self, rect: Rect, full: bool) {
@@ -1635,23 +2300,68 @@ where
         F: Fn(&State) -> T + 'static,
         A: Fn(&mut UiRoot, NodeId, &T) + 'static,
     {
+        self.bind_with_mask(u64::MAX, key, selector, apply)
+    }
+
+    /// Register a binding that only polls when `dirty_mask & trigger_mask != 0`.
+    /// Use with [`Program::send_with_dirty_mask`] to push only affected bindings
+    /// instead of scanning every binding after each message.
+    pub fn bind_with_mask<T, F, A>(
+        &mut self,
+        trigger_mask: u64,
+        key: impl Into<String>,
+        selector: F,
+        apply: A,
+    ) -> BindingId
+    where
+        T: PartialEq + Clone + 'static,
+        F: Fn(&State) -> T + 'static,
+        A: Fn(&mut UiRoot, NodeId, &T) + 'static,
+    {
         let id = self.next_binding;
         self.next_binding += 1;
-        let binding = reactive::SelectorBinding::new(
+        let binding = reactive::SelectorBinding::new_with_mask(
+            trigger_mask,
             key,
             &self.state,
             Selector::new(selector),
             apply,
         );
         self.bindings.push((id, Box::new(binding)));
-        self.poll_bindings();
+        self.rebuild_binding_index();
+        self.poll_bindings(u64::MAX);
         id
     }
 
     pub fn unbind(&mut self, id: BindingId) -> bool {
         let old_len = self.bindings.len();
         self.bindings.retain(|(binding_id, _)| *binding_id != id);
-        old_len != self.bindings.len()
+        let changed = old_len != self.bindings.len();
+        if changed {
+            self.rebuild_binding_index();
+        }
+        changed
+    }
+
+    fn rebuild_binding_index(&mut self) {
+        self.binding_buckets = vec![Vec::new(); 64];
+        self.binding_always.clear();
+        self.binding_seen = vec![0; self.bindings.len()];
+        for (idx, (_, binding)) in self.bindings.iter().enumerate() {
+            let mask = binding.trigger_mask();
+            if mask == u64::MAX {
+                self.binding_always.push(idx);
+                continue;
+            }
+            let mut bits = mask;
+            while bits != 0 {
+                let bit = bits.trailing_zeros() as usize;
+                if let Some(bucket) = self.binding_buckets.get_mut(bit) {
+                    bucket.push(idx);
+                }
+                bits &= bits - 1;
+            }
+        }
     }
 
     /// Enable the fine-grained path: after a message, registered selectors
@@ -1671,9 +2381,9 @@ where
         self.reactive_mode
     }
 
-    fn poll_bindings(&mut self) {
+    fn poll_bindings(&mut self, dirty_mask: u64) {
         let mut changed = Vec::new();
-        {
+        if dirty_mask == u64::MAX {
             let state = &self.state;
             let root = &mut self.root;
             for (_, binding) in &mut self.bindings {
@@ -1681,13 +2391,56 @@ where
                     changed.push(id);
                 }
             }
+        } else if dirty_mask != 0 {
+            self.binding_epoch = self.binding_epoch.wrapping_add(1);
+            if self.binding_epoch == 0 {
+                for seen in &mut self.binding_seen {
+                    *seen = 0;
+                }
+                self.binding_epoch = 1;
+            }
+            let epoch = self.binding_epoch;
+            let state = &self.state;
+            let root = &mut self.root;
+            let bindings = &mut self.bindings;
+            for &idx in &self.binding_always {
+                if let Some((_, binding)) = bindings.get_mut(idx) {
+                    if let Some(id) = binding.poll(state, root) {
+                        changed.push(id);
+                    }
+                }
+            }
+            let mut bits = dirty_mask;
+            while bits != 0 {
+                let bit = bits.trailing_zeros() as usize;
+                if let Some(bucket) = self.binding_buckets.get(bit) {
+                    for &idx in bucket {
+                        if let Some(stamp) = self.binding_seen.get_mut(idx) {
+                            if *stamp == epoch {
+                                continue;
+                            }
+                            *stamp = epoch;
+                        }
+                        if let Some((_, binding)) = bindings.get_mut(idx) {
+                            if let Some(id) = binding.poll(state, root) {
+                                changed.push(id);
+                            }
+                        }
+                    }
+                }
+                bits &= bits - 1;
+            }
         }
         if changed.is_empty() {
             return;
         }
         self.root.validate();
-        for id in changed {
+        for &id in &changed {
             if self.root.tree.is_alive(id) {
+                // A reactive value binding can update a TextInput without a
+                // view rebuild. Keep the program's input slot in sync so the
+                // next focus/key event does not restore stale text.
+                self.sync_input_slot_for_node(id);
                 let rect = self.root.tree.local_rect(id);
                 self.note_repaint(rect, false);
             }
@@ -1695,9 +2448,12 @@ where
     }
 
     fn dispatch_message(&mut self, message: Message) {
+        let dirty_mask = std::mem::replace(&mut self.pending_dirty_mask, u64::MAX);
         (self.update)(&mut self.state, message);
-        if self.reactive_mode && !self.bindings.is_empty() {
-            self.poll_bindings();
+        if self.after_update.is_some() {
+            self.run_after_update();
+        } else if self.reactive_mode && !self.bindings.is_empty() {
+            self.poll_bindings(dirty_mask);
         } else {
             self.rebuild();
         }
@@ -1713,6 +2469,15 @@ where
 
     /// 直接向程序投递一条消息并重建视图。
     pub fn send(&mut self, message: Message) {
+        self.send_with_dirty_mask(message, u64::MAX);
+    }
+
+    /// Send a message while declaring which state field groups changed (a
+    /// caller-defined bitmask). Reactive bindings registered with
+    /// [`Program::bind_with_mask`] whose mask does not intersect are skipped.
+    /// A mask of `u64::MAX` behaves like [`Program::send`].
+    pub fn send_with_dirty_mask(&mut self, message: Message, dirty_mask: u64) {
+        self.pending_dirty_mask = dirty_mask;
         self.dispatch_message(message);
     }
 
@@ -2005,6 +2770,11 @@ where
 
     /// 指针按下：命中的控件若注册了 on_drag_at，则开始拖拽并立即发送消息。
     pub fn pointer_down(&mut self, x: f32, y: f32) -> bool {
+        self.pointer_down_with_modifiers(x, y, false, false)
+    }
+
+    /// 带 Shift/Ctrl 修饰键的指针按下入口。
+    pub fn pointer_down_with_modifiers(&mut self, x: f32, y: f32, shift: bool, ctrl: bool) -> bool {
         let Some(hit) = self.root.tree.hit_test(0, x, y) else { return false };
         let mut cur = Some(hit);
         while let Some(id) = cur {
@@ -2027,20 +2797,47 @@ where
                 let phase = if is_double { DragPhase::DoubleClick } else { DragPhase::Start };
                 self.active_drag = Some(ActiveDrag { id, class_name });
                 let rect = self.root.tree.local_rect(id);
-                let msg = self.drags.get(&id).map(|h| h(phase, x - rect.x, y - rect.y));
+                let msg = self.drags.get(&id).map(|h| h(phase, x - rect.x, y - rect.y, shift, ctrl));
                 if let Some(message) = msg {
                     self.dispatch_message(message);
+                    self.request_full_repaint();
                 }
                 return true;
             }
             cur = self.root.tree.node(id).parent;
         }
-        false
+        let is_button = self
+            .root
+            .component(hit)
+            .and_then(|component| component.as_any())
+            .is_some_and(|any| any.is::<Button>());
+        if !is_button {
+            // Preserve the existing click/drag semantics for other controls.
+            return false;
+        }
+        let rect = self.root.tree.local_rect(hit);
+        self.pressed_node = Some(hit);
+        self.root.dispatch(Event::with_pointer_modifiers(
+            EventKind::MouseDown,
+            hit,
+            x - rect.x,
+            y - rect.y,
+            shift,
+            ctrl,
+        ));
+        self.root.flush_events();
+        self.request_full_repaint();
+        true
     }
 
     /// 指针移动：如果正在拖拽，持续把本地坐标映射为消息；否则派发悬停/离开消息。
     /// 返回是否触发重绘。
     pub fn pointer_move(&mut self, x: f32, y: f32) -> bool {
+        self.pointer_move_with_modifiers(x, y, false, false)
+    }
+
+    /// 带 Shift/Ctrl 修饰键的指针移动入口。
+    pub fn pointer_move_with_modifiers(&mut self, x: f32, y: f32, shift: bool, ctrl: bool) -> bool {
         if let Some(drag) = self.active_drag {
             let valid = self.drags.contains_key(&drag.id)
                 && self.root.tree.ids().contains(&drag.id)
@@ -2053,9 +2850,10 @@ where
             let msg = self
                 .drags
                 .get(&drag.id)
-                .map(|h| h(DragPhase::Move, x - rect.x, y - rect.y));
+                .map(|h| h(DragPhase::Move, x - rect.x, y - rect.y, shift, ctrl));
             if let Some(message) = msg {
                 self.dispatch_message(message);
+                self.request_full_repaint();
                 return true;
             }
             return false;
@@ -2078,7 +2876,7 @@ where
         let previous = self.hover_id.take();
         let mut changed = false;
         if previous != target {
-            if let Some(id) = previous.filter(|id| self.root.tree.ids().contains(id)) {
+            if let Some(id) = previous.filter(|id| self.root.tree.is_alive(*id)) {
                 let rect = self.root.tree.local_rect(id);
                 let msg = self
                     .hovers
@@ -2103,8 +2901,10 @@ where
             }
         }
         if changed {
-            if self.reactive_mode && !self.bindings.is_empty() {
-                self.poll_bindings();
+            if self.after_update.is_some() {
+                self.run_after_update();
+            } else if self.reactive_mode && !self.bindings.is_empty() {
+                self.poll_bindings(u64::MAX);
             } else {
                 self.rebuild();
             }
@@ -2155,6 +2955,21 @@ where
 
     /// 处理一次指针抬起，并把 Shift/Ctrl 传给支持修饰键的点击处理器。
     pub fn pointer_up_with_modifiers(&mut self, x: f32, y: f32, shift: bool, ctrl: bool) -> bool {
+        let released_pressed = self.pressed_node.take();
+        let did_release = released_pressed.is_some();
+        if let Some(id) = released_pressed {
+            let rect = self.root.tree.local_rect(id);
+            self.root.dispatch(Event::with_pointer_modifiers(
+                EventKind::MouseUp,
+                id,
+                x - rect.x,
+                y - rect.y,
+                shift,
+                ctrl,
+            ));
+            self.root.flush_events();
+            self.request_full_repaint();
+        }
         if let Some(drag) = self.active_drag.take() {
             let valid = self.drags.contains_key(&drag.id)
                 && self.root.tree.ids().contains(&drag.id)
@@ -2164,9 +2979,10 @@ where
                 let msg = self
                     .drags
                     .get(&drag.id)
-                    .map(|h| h(DragPhase::End, x - rect.x, y - rect.y));
+                    .map(|h| h(DragPhase::End, x - rect.x, y - rect.y, shift, ctrl));
                 if let Some(message) = msg {
                     self.dispatch_message(message);
+                    self.request_full_repaint();
                 }
             }
             return true;
@@ -2204,7 +3020,7 @@ where
             self.rebuild();
             return true;
         }
-        false
+        did_release
     }
 
     /// 调整逻辑视口尺寸；保留状态并重新执行 `view` 与布局。
@@ -2222,57 +3038,56 @@ where
     /// 第一次构建仍创建根；之后复用 UiRoot、NodeId 和可原地更新的 Component。
     pub fn rebuild(&mut self) {
         let element = (self.view)(&self.state);
-        let (mut fresh_root, mut handlers) = build_ui(element, self.width, self.height);
-        let old_root = std::mem::replace(
-            &mut self.root,
-            UiRoot::new(self.width, self.height),
-        );
+        let root_hash = element_hash(&element);
+        let decl = decl_from_root(element, self.width, self.height);
+        let decl_has_input = decl.has_input;
+        let mut handlers = UiHandlers::new();
+        let mut root = std::mem::replace(&mut self.root, UiRoot::new(self.width, self.height));
+        let mut repaint_rects: Vec<Rect> = Vec::new();
+        let mut full_repaint = false;
 
-        let mut root = if self.has_view {
-            let mut retained = old_root;
-            let unchanged = retained.size == fresh_root.size
-                && retained.tree.node(0).declaration_hash
-                    == fresh_root.tree.node(0).declaration_hash
-                && retained.tree.ids().into_iter().all(|id| retained.tree.node(id).dirty.is_empty());
-            if unchanged && reconcile::remap_equivalent(&retained, &fresh_root, &mut handlers) {
-                // The declaration is identical and there is no pending component
-                // invalidation. Keep all layout/drawing caches and only refresh
-                // the event closures from the fresh declaration.
-                retained
+        if !self.has_view {
+            self.has_view = true;
+            root = reconcile::build_decl_root(self.width, self.height, decl, &mut handlers);
+            root.validate();
+            full_repaint = true;
+        } else {
+            let unchanged = root.size == Size::new(self.width, self.height)
+                && self.last_view_hash == root_hash
+                && !root.tree.any_dirty();
+            if unchanged && reconcile::structure_matches(&root, 0, &decl) {
+                // Declaration and retained layout are both unchanged: refresh
+                // only the event closure mapping from the lightweight decl.
+                let _ = reconcile::attach_decl_handlers(&root, 0, decl, &mut handlers);
             } else {
-                fresh_root.validate();
-                let outcome = reconcile::reconcile(&mut retained, &mut fresh_root, &mut handlers);
-                retained.validate();
-                if outcome.full_repaint {
-                    self.request_full_repaint();
-                } else if let Some(rect) = outcome.dirty_rect {
-                    self.note_repaint(rect, false);
+                let outcome = reconcile::reconcile_decl(&mut root, decl, &mut handlers);
+                full_repaint = outcome.full_repaint;
+                if let Some(rect) = outcome.dirty_rect {
+                    repaint_rects.push(rect);
                 }
+                root.validate();
                 for id in outcome.changed_ids {
-                    if retained.tree.is_alive(id) {
-                        let rect = retained.tree.local_rect(id);
-                        self.note_repaint(rect, false);
+                    if root.tree.is_alive(id) {
+                        repaint_rects.push(root.tree.local_rect(id));
                     }
                 }
-                retained
             }
-        } else {
-            self.has_view = true;
-            fresh_root.validate();
-            self.request_full_repaint();
-            fresh_root
-        };
+        }
+        self.last_view_hash = root_hash;
 
         self.drags = std::mem::take(&mut handlers.drags);
         self.clicks = std::mem::take(&mut handlers.clicks);
         self.hovers = std::mem::take(&mut handlers.hovers);
         self.wheels = std::mem::take(&mut handlers.wheels);
-        let editable: Vec<NodeId> = root
-            .tree
-            .ids()
-            .into_iter()
-            .filter(|id| input_kind_of(root.tree.node(*id).class_name).is_some())
-            .collect();
+        let editable: Vec<NodeId> = if decl_has_input {
+            root.tree
+                .ids()
+                .into_iter()
+                .filter(|id| input_kind_of(root.tree.node(*id).class_name).is_some())
+                .collect()
+        } else {
+            Vec::new()
+        };
         let fresh_slots: Vec<InputSlot> = editable
             .iter()
             .filter_map(|id| {
@@ -2325,12 +3140,19 @@ where
                 input_rects.push(root.tree.local_rect(*id));
             }
         }
+        self.root = root;
+        if full_repaint {
+            self.request_full_repaint();
+        } else {
+            for rect in repaint_rects {
+                self.note_repaint(rect, false);
+            }
+        }
         for rect in input_rects {
             self.note_repaint(rect, false);
         }
-        self.root = root;
         if self.hover_id.is_some_and(|id| {
-            !self.hovers.contains_key(&id) || !self.root.tree.ids().contains(&id)
+            !self.hovers.contains_key(&id) || !self.root.tree.is_alive(id)
         }) {
             self.hover_id = None;
         }
@@ -2362,6 +3184,86 @@ mod tests {
     ) -> (f32, f32) {
         let r = program.root().tree.local_rect(id);
         (r.x + r.w * 0.5, r.y + r.h * 0.5)
+    }
+
+    #[test]
+    fn button_pressed_visual_state_follows_pointer_down_and_up() {
+        #[derive(Default)]
+        struct State;
+        #[derive(Clone, Debug)]
+        enum Msg {
+            Press,
+        }
+        fn update(_: &mut State, _: Msg) {}
+        fn view(_: &State) -> Element<Msg> {
+            button("Press")
+                .key("press")
+                .width(120.0)
+                .height(32.0)
+                .on_press(Msg::Press)
+        }
+
+        let mut program = Program::new_sized(200.0, 100.0, State, update, view);
+        let id = program.node_by_key("press").unwrap();
+        let (x, y) = center(&program, id);
+        let mut target = crate::display::cpu::CpuTarget::new(200, 100);
+        let before = crate::display::cpu::paint_cpu_rgba(
+            &program.root().tree,
+            program.root_id(),
+            &target,
+        );
+
+        assert!(program.pointer_down(x, y));
+        let button = program
+            .root()
+            .component(id)
+            .and_then(|component| component.as_any())
+            .and_then(|any| any.downcast_ref::<MxButton>())
+            .unwrap();
+        assert!(button.pressed);
+        assert_eq!(
+            program
+                .root()
+                .tree
+                .node(id)
+                .get_style_value("button_pressed")
+                .and_then(|value| value.as_bool()),
+            Some(true)
+        );
+        program.root_mut().validate();
+        let down = crate::display::cpu::paint_cpu_rgba(
+            &program.root().tree,
+            program.root_id(),
+            &target,
+        );
+        assert_ne!(before, down, "pressed button must visibly change");
+
+        assert!(program.pointer_up(x, y));
+        let id = program.node_by_key("press").unwrap();
+        let button = program
+            .root()
+            .component(id)
+            .and_then(|component| component.as_any())
+            .and_then(|any| any.downcast_ref::<MxButton>())
+            .unwrap();
+        assert!(!button.pressed);
+        assert_ne!(
+            program
+                .root()
+                .tree
+                .node(id)
+                .get_style_value("button_pressed")
+                .and_then(|value| value.as_bool()),
+            Some(true),
+            "released button must not retain pressed style"
+        );
+        program.root_mut().validate();
+        let after = crate::display::cpu::paint_cpu_rgba(
+            &program.root().tree,
+            program.root_id(),
+            &target,
+        );
+        assert_eq!(before, after, "releasing must restore the button appearance");
     }
 
     #[test]
@@ -3135,6 +4037,85 @@ mod tests {
     }
 
     #[test]
+    fn unchanged_custom_component_is_not_reinitialized() {
+        struct Stable {
+            value: usize,
+            creates: std::rc::Rc<std::cell::Cell<usize>>,
+        }
+        impl Component for Stable {
+            fn class_name(&self) -> &'static str {
+                "test.Stable"
+            }
+            fn create_children(&mut self, _id: NodeId, _ctx: &mut crate::core::BuildCtx) {
+                self.creates.set(self.creates.get() + 1);
+            }
+            fn measure(&mut self, _id: NodeId, _ctx: &mut crate::core::LayoutCtx) -> crate::core::Size {
+                crate::core::Size::new(20.0, 20.0)
+            }
+            fn update_from_with_status(&mut self, other: &dyn Component) -> Option<bool> {
+                let other = other.as_any()?.downcast_ref::<Stable>()?;
+                if self.value == other.value {
+                    Some(false)
+                } else {
+                    self.value = other.value;
+                    Some(true)
+                }
+            }
+            fn as_any(&self) -> Option<&dyn std::any::Any> {
+                Some(self)
+            }
+            fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+                Some(self)
+            }
+        }
+        struct State {
+            value: usize,
+            other: usize,
+        }
+        enum Msg {
+            Other,
+            Change,
+        }
+        fn update(state: &mut State, message: Msg) {
+            match message {
+                Msg::Other => state.other += 1,
+                Msg::Change => state.value += 1,
+            }
+        }
+        let creates = std::rc::Rc::new(std::cell::Cell::new(0));
+        let view_creates = creates.clone();
+        let view = move |state: &State| -> Element<Msg> {
+            column![
+                custom(Stable {
+                    value: state.value,
+                    creates: view_creates.clone(),
+                })
+                .key("stable"),
+                text(format!("other={}", state.other)).key("other"),
+            ]
+        };
+        let mut p = Program::new_sized(
+            200.0,
+            100.0,
+            State { value: 0, other: 0 },
+            update,
+            view,
+        );
+        let initial_creates = creates.get();
+        p.send(Msg::Other);
+        assert_eq!(
+            creates.get(),
+            initial_creates,
+            "an unchanged custom component must keep its display list"
+        );
+        p.send(Msg::Change);
+        assert!(
+            creates.get() > initial_creates,
+            "a changed custom component must be refreshed"
+        );
+    }
+
+    #[test]
     fn replaced_component_replaces_its_internal_children() {
         struct Internal {
             version: usize,
@@ -3250,5 +4231,69 @@ mod tests {
         changed.other = 10;
         assert!(!signal.update(&changed));
         assert_eq!(*seen.borrow(), vec![1]);
+    }
+
+    #[test]
+    fn send_with_dirty_mask_skips_unaffected_reactive_bindings() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+        #[derive(Default)]
+        struct S {
+            a: i32,
+            b: i32,
+        }
+        enum M {
+            IncA,
+            IncB,
+        }
+        fn upd(state: &mut S, message: M) {
+            match message {
+                M::IncA => state.a += 1,
+                M::IncB => state.b += 1,
+            }
+        }
+        let mut program = Program::new_sized(
+            200.0,
+            80.0,
+            S::default(),
+            upd,
+            |state: &S| {
+                column(vec![
+                    text(format!("{}", state.a)).key("a"),
+                    text(format!("{}", state.b)).key("b"),
+                ])
+            },
+        );
+        let b_polls = Rc::new(Cell::new(0usize));
+        let b_polls2 = b_polls.clone();
+        let a_id = program.bind_with_mask(0b01, "a", |state: &S| state.a, |root, id, v| {
+            apply_text_property(root, id, &v.to_string());
+        });
+        assert_eq!(a_id, 0);
+        program.bind_with_mask(0b10, "b", move |state: &S| {
+            b_polls2.set(b_polls2.get() + 1);
+            state.b
+        }, |root, id, v| {
+            apply_text_property(root, id, &v.to_string());
+        });
+        program.enable_reactive();
+        let baseline = b_polls.get();
+        let a_node = program.node_by_key("a").unwrap();
+        let b_node = program.node_by_key("b").unwrap();
+
+        program.send_with_dirty_mask(M::IncA, 0b01);
+        assert_eq!(program.state().a, 1);
+        assert_eq!(program.root().tree.node(a_node).text, "1");
+        assert_eq!(b_polls.get(), baseline, "binding B must not be polled");
+
+        program.send_with_dirty_mask(M::IncB, 0b10);
+        assert_eq!(program.state().b, 1);
+        assert_eq!(program.root().tree.node(b_node).text, "1");
+        assert_eq!(b_polls.get(), baseline + 1);
+
+        // Default send uses the all-fields mask and polls every binding.
+        program.send(M::IncA);
+        assert_eq!(program.root().tree.node(a_node).text, "2");
+        assert_eq!(b_polls.get(), baseline + 2);
     }
 }

@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<mx:Application xmlns:mx="http://www.adobe.com/2006/mxml" width="520" height="360" backgroundColor="#ffffff">
+  <mx:Rust><![CDATA[
+pub fn on_click(state: &mut State) {
+    state.count += 1.0;
+    println!("clicked {}", state.count);
+}
+
+pub fn on_name_changed(state: &mut State, value: String) {
+    state.name = value;
+}
+
+impl State {
+    pub fn on_toggle(&mut self) {
+        self.enabled = !self.enabled;
+    }
+
+    pub fn on_pick(&mut self, index: usize) {
+        self.picked = index as f64;
+    }
+
+    pub fn on_list_pick(&mut self, index: usize) {
+        self.picked = index as f64;
+    }
+
+    pub fn on_number(&mut self, value: f64) {
+        self.amount = value;
+    }
+
+    pub fn on_color_pick(&mut self, _color: rustflash_flex::core::Color) {
+        println!("color changed");
+    }
+}
+  ]]></mx:Rust>
+  <mx:Canvas id="designSurface" width="100%" height="100%">
+    <mx:Label id="countLabel" x="16" y="12" width="240" height="24" text="Count: {state.count}" fontSize="12"/>
+    <mx:Button id="inc" x="16" y="44" width="100" height="30" label="+1" click="on_click()" fontSize="12"/>
+    <mx:TextInput id="nameInput" x="16" y="84" width="180" height="28" prompt="Name" text="{state.name}" input="on_name_changed" fontSize="12"/>
+    <mx:CheckBox id="check" x="16" y="124" width="140" height="24" label="Enable" selected="false" click="on_toggle" fontSize="12"/>
+    <mx:ComboBox id="combo" x="16" y="158" width="160" height="28" selectedIndex="1" select="on_pick" fontSize="12">
+      <mx:dataProvider><mx:String>One</mx:String><mx:String>Two</mx:String></mx:dataProvider>
+    </mx:ComboBox>
+    <mx:List id="list" x="200" y="12" width="160" height="100" selectedIndex="0" select="on_list_pick" fontSize="12">
+      <mx:dataProvider><mx:String>Alpha</mx:String><mx:String>Beta</mx:String></mx:dataProvider>
+    </mx:List>
+    <mx:NumericStepper id="num" x="200" y="126" width="120" height="28" minimum="0" maximum="10" value="3" stepSize="1" change="on_number" fontSize="12"/>
+    <mx:ColorPicker id="color" x="200" y="164" width="120" height="28" selectedColor="#4a90d9" change="on_color_pick"/>
+  </mx:Canvas>
+</mx:Application>

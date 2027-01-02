@@ -1,24 +1,27 @@
-//! Keyed reconciliation for the typed UI tree.
+//! Direct declaration-tree reconciliation for the typed UI.
 //!
-//! A view is a declarative description, so it is built into a temporary
-//! `UiRoot` first. This module merges that description into the retained
-//! `UiRoot`: matching keys keep their `NodeId`, components are updated in place
-//! when possible, and unchanged nodes keep their layout caches and dirty state.
-//! The temporary tree is only a diff source; it is never presented to a host.
+//! Instead of materializing a complete temporary `UiRoot` (and a fresh
+//! `Box<dyn Component>` for every node) on each view pass, `view()` is lowered
+//! to lightweight [`DeclNode`] values and diffed in place against the retained
+//! tree. Components are updated only when their declaration actually changed,
+//! and nodes whose declaration is unchanged keep their layout/dirty state.
+//!
+//! Keyed sibling matching uses `HashMap<&str, VecDeque<_>>` (O(N) instead of
+//! scanning every old sibling for every new child).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, VecDeque};
 
-use crate::core::{Component, DirtyFlags, Node, NodeId, Rect, Size, UiRoot};
+use crate::core::{Component, DirtyFlags, NodeId, Rect, Size, UiRoot};
 use crate::mx::{
-    Application, Button, Canvas, CheckBox, ColorPicker, ComboBox, ControlBar, DataGrid, Form,
-    FormItem, HBox, Label, List, NumericStepper, Panel, RadioButton, Spacer, TextInput, Tile,
-    TitleWindow, ToggleButtonBar, VBox, ViewStack, VRule,
+    Application, ApplicationControlBar, Button, Canvas, CheckBox, ColorPicker, ComboBox,
+    ControlBar, DataGrid, Form, FormItem, HBox, Label, List, NumericStepper, Panel, RadioButton,
+    Spacer, TextInput, Tile, TitleWindow, ToggleButtonBar, VBox, ViewStack, VRule,
 };
 
-use super::UiHandlers;
+use super::{apply_style, DeclKind, DeclNode, Style, UiHandlers};
 
 pub(super) struct ReconcileOutcome {
-    /// Union of old/new rectangles which may have changed pixels.
+    /// Union of old rectangles which may have changed pixels.
     pub dirty_rect: Option<Rect>,
     /// A root resize or root class change needs a full present.
     pub full_repaint: bool,
@@ -58,179 +61,380 @@ impl ReconcileOutcome {
     }
 }
 
-/// Merge a freshly built declaration into the retained tree.
-pub(super) fn reconcile<Message>(
-    old: &mut UiRoot,
-    new: &mut UiRoot,
-    handlers: &mut UiHandlers<Message>,
-) -> ReconcileOutcome {
-    let mut outcome = ReconcileOutcome::new();
-    let mut handler_pairs = Vec::new();
-    if old.size != new.size {
-        outcome.full_repaint = true;
-        old.size = new.size;
-        old.tree.node_mut(0).dirty.insert(DirtyFlags::ALL);
-    }
-    if old.tree.node(0).class_name != new.tree.node(0).class_name {
-        outcome.full_repaint = true;
-    }
-    reconcile_node(old, new, 0, 0, &mut handler_pairs, &mut outcome);
-    remap_collected(handlers, &handler_pairs);
-    outcome
-}
-
-/// Collect a fresh-to-retained mapping when the declaration fingerprint is
-/// unchanged. No node or component is mutated; this is used to refresh event
-/// closures without paying for another layout pass.
-pub(super) fn remap_equivalent<Message>(
-    old: &UiRoot,
-    new: &UiRoot,
-    handlers: &mut UiHandlers<Message>,
-) -> bool {
-    fn collect_list(
-        old: &UiRoot,
-        new: &UiRoot,
-        old_id: NodeId,
-        new_id: NodeId,
-        raw: bool,
-        pairs: &mut Vec<(NodeId, NodeId)>,
-    ) -> bool {
-        let old_children: Vec<NodeId> = if raw {
-            old.tree.node(old_id).raw_children.clone()
-        } else {
-            old.tree.node(old_id).children.clone()
-        }
-        .into_iter()
-        .filter(|id| old.tree.node(*id).typed_element)
-        .collect();
-        let new_children: Vec<NodeId> = if raw {
-            new.tree.node(new_id).raw_children.clone()
-        } else {
-            new.tree.node(new_id).children.clone()
-        }
-        .into_iter()
-        .filter(|id| new.tree.node(*id).typed_element)
-        .collect();
-        if old_children.len() != new_children.len() {
-            return false;
-        }
-        let mut used = HashSet::new();
-        let mut matches = vec![None; new_children.len()];
-        for (index, new_child) in new_children.iter().copied().enumerate() {
-            let key = new.tree.node(new_child).key.clone();
-            if let Some(key) = key {
-                for old_child in &old_children {
-                    if !used.contains(old_child)
-                        && old.tree.node(*old_child).key.as_ref() == Some(&key)
-                    {
-                        matches[index] = Some(*old_child);
-                        used.insert(*old_child);
-                        break;
-                    }
-                }
+fn decl_class_name(kind: &DeclKind) -> &'static str {
+    match kind {
+        DeclKind::Application { .. } => "mx.core.Application",
+        DeclKind::Text { .. } => "mx.controls.Label",
+        DeclKind::Button { .. } => "mx.controls.Button",
+        DeclKind::Checkbox { .. } => "mx.controls.CheckBox",
+        DeclKind::Radio { .. } => "mx.controls.RadioButton",
+        DeclKind::TextInput { multiline, .. } => {
+            if *multiline {
+                "mx.controls.TextArea"
+            } else {
+                "mx.controls.TextInput"
             }
         }
-        let old_unkeyed: Vec<NodeId> = old_children.iter().copied()
-            .filter(|id| old.tree.node(*id).key.is_none()).collect();
-        let mut ordinal = 0;
-        for (index, new_child) in new_children.iter().copied().enumerate() {
-            if matches[index].is_some() || new.tree.node(new_child).key.is_some() {
-                continue;
+        DeclKind::Space => "mx.controls.Spacer",
+        DeclKind::VBox { .. } => "mx.containers.VBox",
+        DeclKind::HBox { .. } => "mx.containers.HBox",
+        DeclKind::Panel { .. } => "mx.containers.Panel",
+        DeclKind::VRuler => "mx.controls.VRule",
+        DeclKind::ComboBox { .. } => "mx.controls.ComboBox",
+        DeclKind::List { .. } => "mx.controls.List",
+        DeclKind::ToggleButtonBar { .. } => "mx.controls.ToggleButtonBar",
+        DeclKind::DataGrid { .. } => "mx.controls.DataGrid",
+        DeclKind::NumericStepper { .. } => "mx.controls.NumericStepper",
+        DeclKind::ColorPicker { .. } => "mx.controls.ColorPicker",
+        DeclKind::Form => "mx.containers.Form",
+        DeclKind::FormItem { .. } => "mx.containers.FormItem",
+        DeclKind::TitleWindow { .. } => "mx.containers.TitleWindow",
+        DeclKind::Tile { .. } => "mx.containers.Tile",
+        DeclKind::Canvas => "mx.containers.Canvas",
+        DeclKind::ViewStack { .. } => "mx.containers.ViewStack",
+        DeclKind::ControlBar => "mx.containers.ControlBar",
+        DeclKind::ApplicationControlBar => "mx.containers.ApplicationControlBar",
+        DeclKind::Custom { component: Some(component) } => component.class_name(),
+        DeclKind::Custom { component: None } => "mx.core.UIComponent",
+    }
+}
+
+fn instantiate_component(kind: &mut DeclKind, style: &Style) -> Option<Box<dyn Component>> {
+    let font = |default: f32| style.font_size.unwrap_or(default);
+    match kind {
+        DeclKind::Application { direction, width, height, h_align, v_align } => {
+            let mut app = Application::new(*width, *height);
+            if *direction == crate::core::BoxDirection::Horizontal {
+                app = app.with_layout(crate::core::BoxDirection::Horizontal);
             }
-            if let Some(old_child) = old_unkeyed.get(ordinal).copied() {
-                if !used.contains(&old_child) {
-                    matches[index] = Some(old_child);
-                    used.insert(old_child);
-                }
-            }
-            ordinal += 1;
+            app = app.with_align(*h_align, *v_align);
+            Some(Box::new(app))
         }
-        for (index, new_child) in new_children.iter().copied().enumerate() {
-            let Some(old_child) = matches[index] else { return false };
-            if !collect(old, new, old_child, new_child, pairs) {
-                return false;
+        DeclKind::Text { content } => Some(Box::new(
+            Label::new(content.as_ref()).font_size(font(14.0)),
+        )),
+        DeclKind::Button { label } => {
+            let mut b = Button::new(label.as_ref());
+            b.font_size = font(12.0);
+            Some(Box::new(b))
+        }
+        DeclKind::Checkbox { label, checked } => {
+            let mut c = CheckBox::new(label.as_ref());
+            c.selected = *checked;
+            c.font_size = font(12.0);
+            Some(Box::new(c))
+        }
+        DeclKind::Radio { label, selected } => {
+            let mut r = RadioButton::new(label.as_ref());
+            r.selected = *selected;
+            r.font_size = font(12.0);
+            Some(Box::new(r))
+        }
+        DeclKind::TextInput { text, prompt, multiline } => {
+            let mut t = TextInput::new(*multiline);
+            t.text = text.as_ref().to_string();
+            t.prompt = prompt.as_ref().to_string();
+            t.font_size = font(12.0);
+            Some(Box::new(t))
+        }
+        DeclKind::Space => Some(Box::new(Spacer)),
+        DeclKind::VBox { h_align, v_align } => {
+            let mut vb = VBox::new();
+            vb.h_align = *h_align;
+            vb.v_align = *v_align;
+            Some(Box::new(vb))
+        }
+        DeclKind::HBox { h_align, v_align } => {
+            let mut hb = HBox::new();
+            hb.h_align = *h_align;
+            hb.v_align = *v_align;
+            Some(Box::new(hb))
+        }
+        DeclKind::Panel { title } => Some(Box::new(Panel::new(title.as_ref()))),
+        DeclKind::VRuler => Some(Box::new(VRule)),
+        DeclKind::ComboBox { items, selected_index } => {
+            let mut c = ComboBox::new();
+            c.items = items.iter().map(|s| s.as_ref().to_string()).collect();
+            c.selected_index = (*selected_index).min(c.items.len().saturating_sub(1));
+            c.font_size = font(12.0);
+            Some(Box::new(c))
+        }
+        DeclKind::List { items, selected_index } => {
+            let mut l = List::new();
+            l.items = items.iter().map(|s| s.as_ref().to_string()).collect();
+            l.selected_index = selected_index.filter(|i| *i < l.items.len());
+            l.font_size = font(12.0);
+            Some(Box::new(l))
+        }
+        DeclKind::ToggleButtonBar { items, selected_index } => {
+            let mut b = ToggleButtonBar::new();
+            b.items = items.iter().map(|s| s.as_ref().to_string()).collect();
+            b.selected_index = selected_index.filter(|i| *i < b.items.len());
+            b.font_size = font(12.0);
+            Some(Box::new(b))
+        }
+        DeclKind::DataGrid { columns, rows, selected_row } => {
+            let mut g = DataGrid::new();
+            g.columns = columns.iter().map(|s| s.as_ref().to_string()).collect();
+            g.rows = rows
+                .iter()
+                .map(|r| r.iter().map(|s| s.as_ref().to_string()).collect())
+                .collect();
+            g.selected_row = selected_row.filter(|i| *i < g.rows.len());
+            Some(Box::new(g))
+        }
+        DeclKind::NumericStepper { value, minimum, maximum, step_size } => {
+            let mut s = NumericStepper::default();
+            s.value = *value;
+            s.minimum = *minimum;
+            s.maximum = *maximum;
+            s.step_size = *step_size;
+            Some(Box::new(s))
+        }
+        DeclKind::ColorPicker { color } => {
+            let mut p = ColorPicker::default();
+            p.selected_color = *color;
+            Some(Box::new(p))
+        }
+        DeclKind::Form => Some(Box::new(Form)),
+        DeclKind::FormItem { label } => {
+            let mut item = FormItem::new();
+            item.label = label.as_ref().to_string();
+            Some(Box::new(item))
+        }
+        DeclKind::TitleWindow { title } => {
+            let mut w = TitleWindow::new();
+            w.title = title.as_ref().to_string();
+            Some(Box::new(w))
+        }
+        DeclKind::Tile { columns } => {
+            let mut t = Tile::new();
+            t.columns = (*columns).max(1);
+            Some(Box::new(t))
+        }
+        DeclKind::Canvas => Some(Box::new(Canvas::new())),
+        DeclKind::ViewStack { selected_index } => Some(Box::new(ViewStack {
+            selected_index: *selected_index,
+        })),
+        DeclKind::ControlBar => Some(Box::new(ControlBar { horizontal: true })),
+        DeclKind::ApplicationControlBar => Some(Box::new(ApplicationControlBar::new())),
+        DeclKind::Custom { component } => component.take(),
+    }
+}
+
+macro_rules! set_str {
+    ($changed:ident, $old:expr, $new:expr) => {{
+        let new = $new.as_ref();
+        if $old.as_str() != new {
+            $old = new.to_string();
+            $changed = true;
+        }
+    }};
+}
+
+macro_rules! set_val {
+    ($changed:ident, $old:expr, $new:expr) => {{
+        if $old != $new {
+            $old = $new;
+            $changed = true;
+        }
+    }};
+}
+
+/// Copy declaration fields into an existing built-in component without
+/// discarding runtime state such as click counters. Returns `Some(changed)`
+/// when the component type matched, `None` when the caller must replace it.
+fn update_builtin_fields(
+    old: &mut dyn Component,
+    kind: &DeclKind,
+    style: &Style,
+) -> Option<bool> {
+    let mut changed = false;
+    let font = |default: f32| style.font_size.unwrap_or(default);
+    macro_rules! downcast {
+        ($ty:ty) => {{
+            match old.as_any_mut().and_then(|a| a.downcast_mut::<$ty>()) {
+                Some(v) => v,
+                None => return None,
+            }
+        }};
+    }
+    match kind {
+        DeclKind::Application { direction, width, height, h_align, v_align } => {
+            let v = downcast!(Application);
+            set_val!(changed, v.direction, *direction);
+            set_val!(changed, v.width, *width);
+            set_val!(changed, v.height, *height);
+            set_val!(changed, v.h_align, *h_align);
+            set_val!(changed, v.v_align, *v_align);
+        }
+        DeclKind::Text { content } => {
+            let v = downcast!(Label);
+            set_str!(changed, v.text, content);
+            set_val!(changed, v.font_size, font(14.0));
+        }
+        DeclKind::Button { label } => {
+            let v = downcast!(Button);
+            set_str!(changed, v.label, label);
+            set_val!(changed, v.font_size, font(12.0));
+        }
+        DeclKind::Checkbox { label, checked } => {
+            let v = downcast!(CheckBox);
+            set_str!(changed, v.label, label);
+            set_val!(changed, v.selected, *checked);
+            set_val!(changed, v.font_size, font(12.0));
+        }
+        DeclKind::Radio { label, selected } => {
+            let v = downcast!(RadioButton);
+            set_str!(changed, v.label, label);
+            set_val!(changed, v.selected, *selected);
+            set_val!(changed, v.font_size, font(12.0));
+        }
+        DeclKind::TextInput { text, prompt, multiline } => {
+            let v = downcast!(TextInput);
+            set_val!(changed, v.multiline, *multiline);
+            set_str!(changed, v.text, text);
+            set_str!(changed, v.prompt, prompt);
+            set_val!(changed, v.font_size, font(12.0));
+        }
+        DeclKind::Space => {
+            if old.as_any_mut().and_then(|a| a.downcast_mut::<Spacer>()).is_none() {
+                return None;
             }
         }
-        true
+        DeclKind::VBox { h_align, v_align } => {
+            let v = downcast!(VBox);
+            let base = VBox::new();
+            set_val!(changed, v.v_gap, base.v_gap);
+            set_val!(changed, v.h_gap, base.h_gap);
+            set_val!(changed, v.h_align, *h_align);
+            set_val!(changed, v.v_align, *v_align);
+        }
+        DeclKind::HBox { h_align, v_align } => {
+            let v = downcast!(HBox);
+            let base = HBox::new();
+            set_val!(changed, v.v_gap, base.v_gap);
+            set_val!(changed, v.h_gap, base.h_gap);
+            set_val!(changed, v.h_align, *h_align);
+            set_val!(changed, v.v_align, *v_align);
+        }
+        DeclKind::Panel { title } => {
+            let v = downcast!(Panel);
+            set_str!(changed, v.title, title);
+            set_val!(changed, v.header_height, Panel::new("").header_height);
+        }
+        DeclKind::VRuler => {
+            if old.as_any_mut().and_then(|a| a.downcast_mut::<VRule>()).is_none() {
+                return None;
+            }
+        }
+        DeclKind::ComboBox { items, selected_index } => {
+            let v = downcast!(ComboBox);
+            let next_items: Vec<String> = items.iter().map(|s| s.as_ref().to_string()).collect();
+            if v.items != next_items {
+                v.items = next_items;
+                changed = true;
+            }
+            let next_index = (*selected_index).min(v.items.len().saturating_sub(1));
+            set_val!(changed, v.selected_index, next_index);
+            set_val!(changed, v.font_size, font(12.0));
+        }
+        DeclKind::List { items, selected_index } => {
+            let v = downcast!(List);
+            let next_items: Vec<String> = items.iter().map(|s| s.as_ref().to_string()).collect();
+            if v.items != next_items {
+                v.items = next_items;
+                changed = true;
+            }
+            let next_index = selected_index.filter(|i| *i < v.items.len());
+            set_val!(changed, v.selected_index, next_index);
+            set_val!(changed, v.row_height, List::new().row_height);
+            set_val!(changed, v.font_size, font(12.0));
+        }
+        DeclKind::ToggleButtonBar { items, selected_index } => {
+            let v = downcast!(ToggleButtonBar);
+            let next_items: Vec<String> = items.iter().map(|s| s.as_ref().to_string()).collect();
+            if v.items != next_items {
+                v.items = next_items;
+                changed = true;
+            }
+            let next_index = selected_index.filter(|i| *i < v.items.len());
+            set_val!(changed, v.selected_index, next_index);
+            set_val!(changed, v.font_size, font(12.0));
+        }
+        DeclKind::DataGrid { columns, rows, selected_row } => {
+            let v = downcast!(DataGrid);
+            let next_columns: Vec<String> = columns.iter().map(|s| s.as_ref().to_string()).collect();
+            if v.columns != next_columns {
+                v.columns = next_columns;
+                changed = true;
+            }
+            let next_rows: Vec<Vec<String>> = rows
+                .iter()
+                .map(|r| r.iter().map(|s| s.as_ref().to_string()).collect())
+                .collect();
+            if v.rows != next_rows {
+                v.rows = next_rows;
+                changed = true;
+            }
+            let next_selected = selected_row.filter(|i| *i < v.rows.len());
+            set_val!(changed, v.selected_row, next_selected);
+            let base = DataGrid::new();
+            set_val!(changed, v.row_height, base.row_height);
+            set_val!(changed, v.col_width, base.col_width);
+        }
+        DeclKind::NumericStepper { value, minimum, maximum, step_size } => {
+            let v = downcast!(NumericStepper);
+            set_val!(changed, v.value, *value);
+            set_val!(changed, v.minimum, *minimum);
+            set_val!(changed, v.maximum, *maximum);
+            set_val!(changed, v.step_size, *step_size);
+        }
+        DeclKind::ColorPicker { color } => {
+            let v = downcast!(ColorPicker);
+            set_val!(changed, v.selected_color, *color);
+        }
+        DeclKind::Form => {
+            if old.as_any_mut().and_then(|a| a.downcast_mut::<Form>()).is_none() {
+                return None;
+            }
+        }
+        DeclKind::FormItem { label } => {
+            let v = downcast!(FormItem);
+            set_str!(changed, v.label, label);
+        }
+        DeclKind::TitleWindow { title } => {
+            let v = downcast!(TitleWindow);
+            set_str!(changed, v.title, title);
+            set_val!(changed, v.header_height, TitleWindow::new().header_height);
+        }
+        DeclKind::Tile { columns } => {
+            let v = downcast!(Tile);
+            let base = Tile::new();
+            set_val!(changed, v.columns, *columns);
+            set_val!(changed, v.h_gap, base.h_gap);
+            set_val!(changed, v.v_gap, base.v_gap);
+        }
+        DeclKind::Canvas => {
+            if old.as_any_mut().and_then(|a| a.downcast_mut::<Canvas>()).is_none() {
+                return None;
+            }
+        }
+        DeclKind::ViewStack { selected_index } => {
+            let v = downcast!(ViewStack);
+            set_val!(changed, v.selected_index, *selected_index);
+        }
+        DeclKind::ControlBar => {
+            let v = downcast!(ControlBar);
+            set_val!(changed, v.horizontal, true);
+        }
+        DeclKind::ApplicationControlBar => {
+            let v = downcast!(ApplicationControlBar);
+            set_val!(changed, v.dock, true);
+        }
+        DeclKind::Custom { .. } => return None,
     }
-
-    fn collect(
-        old: &UiRoot,
-        new: &UiRoot,
-        old_id: NodeId,
-        new_id: NodeId,
-        pairs: &mut Vec<(NodeId, NodeId)>,
-    ) -> bool {
-        pairs.push((new_id, old_id));
-        collect_list(old, new, old_id, new_id, false, pairs)
-            && collect_list(old, new, old_id, new_id, true, pairs)
-    }
-
-    let mut pairs = Vec::new();
-    if !collect(old, new, 0, 0, &mut pairs) {
-        return false;
-    }
-    remap_collected(handlers, &pairs);
-    true
-}
-
-fn float_eq(a: f32, b: f32) -> bool {
-    a == b || (a.is_nan() && b.is_nan())
-}
-
-fn size_eq(a: Size, b: Size) -> bool {
-    float_eq(a.w, b.w) && float_eq(a.h, b.h)
-}
-
-/// Node derives PartialEq for ordinary code, but layout uses NaN for an
-/// unspecified dimension. Reconciliation must treat two NaNs as the same
-/// declaration value rather than invalidating every node on every view pass.
-fn node_equivalent(a: &Node, b: &Node) -> bool {
-    a.class_name == b.class_name
-        && a.key == b.key
-        && a.typed_element == b.typed_element
-        && size_eq(a.explicit, b.explicit)
-        && size_eq(a.percent, b.percent)
-        && size_eq(a.measured, b.measured)
-        && size_eq(a.min_size, b.min_size)
-        && size_eq(a.max_size, b.max_size)
-        && float_eq(a.pos.0, b.pos.0)
-        && float_eq(a.pos.1, b.pos.1)
-        && size_eq(a.actual, b.actual)
-        && a.include_in_layout == b.include_in_layout
-        && a.visible == b.visible
-        && a.button_mode == b.button_mode
-        && a.mouse_children == b.mouse_children
-        && a.tab_enabled == b.tab_enabled
-        && a.style_name == b.style_name
-        && a.style_overrides == b.style_overrides
-        && a.direction == b.direction
-        && a.h_scroll == b.h_scroll
-        && a.v_scroll == b.v_scroll
-        && a.text == b.text
-        && a.color == b.color
-        && a.background_color == b.background_color
-        && float_eq(a.background_alpha, b.background_alpha)
-        && a.border_style == b.border_style
-        && float_eq(a.corner_radius, b.corner_radius)
-        && a.selected == b.selected
-}
-
-/// Copy node state except identity, relationships, and dirty flags. The fresh
-/// tree has already been validated, so its geometry is also a useful diff
-/// source; retained nodes are validated only when their flags say dirty.
-fn copy_node(dst: &mut Node, src: &Node) {
-    let parent = dst.parent;
-    let children = dst.children.clone();
-    let raw_children = dst.raw_children.clone();
-    let alive = dst.alive;
-    let dirty = dst.dirty;
-    *dst = src.clone();
-    dst.parent = parent;
-    dst.children = children;
-    dst.raw_children = raw_children;
-    dst.alive = alive;
-    dst.dirty = dirty;
+    Some(changed)
 }
 
 fn mark_ancestors(root: &mut UiRoot, id: NodeId) {
@@ -246,365 +450,519 @@ fn mark_ancestors(root: &mut UiRoot, id: NodeId) {
     }
 }
 
-/// Remap handlers only after the complete fresh-to-retained mapping is known.
-/// Fresh and retained arenas can contain the same numeric IDs, so moving handlers
-/// during traversal could overwrite a handler belonging to a different node.
-fn remap_collected<Message>(handlers: &mut UiHandlers<Message>, pairs: &[(NodeId, NodeId)]) {
-    let mapping: HashMap<NodeId, NodeId> = pairs
-        .iter()
-        .map(|(fresh, retained)| (*fresh, *retained))
-        .collect();
-    macro_rules! remap {
-        ($field:ident) => {{
-            let old = std::mem::take(&mut handlers.$field);
-            for (fresh, handler) in old {
-                if let Some(retained) = mapping.get(&fresh) {
-                    handlers.$field.insert(*retained, handler);
-                }
-            }
-        }};
+/// Reset descendants' cached geometry and mark their layout dirty. Parent
+/// measurement in this layout engine reads child `actual`; even an unchanged
+/// child must be re-measured when its parent container itself changed.
+fn invalidate_descendants_layout(root: &mut UiRoot, id: NodeId) {
+    let mut stack: Vec<NodeId> = Vec::new();
+    {
+        let node = root.tree.node(id);
+        stack.extend(node.children.iter().copied());
+        stack.extend(node.raw_children.iter().copied());
     }
-    remap!(clicks);
-    remap!(drags);
-    remap!(hovers);
-    remap!(wheels);
-    remap!(inputs);
-}
-
-macro_rules! copy_fields {
-    ($old:ident, $new:ident, $ty:ty, $($field:ident),+ $(,)?) => {{
-        if let (Some(old), Some(new)) = (
-            $old.as_any_mut().and_then(|a| a.downcast_mut::<$ty>()),
-            $new.as_any().and_then(|a| a.downcast_ref::<$ty>()),
-        ) {
-            $(old.$field = new.$field.clone();)+
-            return true;
-        }
-    }};
-}
-
-/// Built-in components have concrete Rust types, so declaration fields can be
-/// copied without discarding runtime fields such as `clicks`.
-fn update_builtin(old: &mut Box<dyn Component>, new: &dyn Component) -> bool {
-    copy_fields!(old, new, Label, text, font_size);
-    copy_fields!(old, new, Button, label, font_size, padding_x, padding_y, action);
-    copy_fields!(old, new, CheckBox, label, selected, font_size);
-    copy_fields!(old, new, RadioButton, label, selected, font_size);
-    copy_fields!(old, new, TextInput, text, prompt, multiline, font_size);
-    copy_fields!(old, new, Application, direction, width, height, h_align, v_align);
-    copy_fields!(old, new, VBox, v_gap, h_gap, h_align, v_align);
-    copy_fields!(old, new, HBox, v_gap, h_gap, h_align, v_align);
-    copy_fields!(old, new, Panel, title, header_height);
-    copy_fields!(old, new, ComboBox, items, selected_index, font_size);
-    copy_fields!(old, new, List, items, selected_index, row_height, font_size);
-    copy_fields!(old, new, ToggleButtonBar, items, selected_index, font_size);
-    copy_fields!(old, new, DataGrid, columns, rows, selected_row, row_height, col_width);
-    copy_fields!(old, new, NumericStepper, value, minimum, maximum, step_size);
-    copy_fields!(old, new, ColorPicker, selected_color);
-    copy_fields!(old, new, FormItem, label);
-    copy_fields!(old, new, TitleWindow, title, header_height);
-    copy_fields!(old, new, Tile, columns, h_gap, v_gap);
-    copy_fields!(old, new, ViewStack, selected_index);
-    copy_fields!(old, new, ControlBar, horizontal);
-
-    // These components currently have no declaration fields.
-    if let (Some(_), Some(_)) = (
-        old.as_any_mut().and_then(|a| a.downcast_mut::<Form>()),
-        new.as_any().and_then(|a| a.downcast_ref::<Form>()),
-    ) {
-        return true;
-    }
-    if let (Some(_), Some(_)) = (
-        old.as_any_mut().and_then(|a| a.downcast_mut::<Canvas>()),
-        new.as_any().and_then(|a| a.downcast_ref::<Canvas>()),
-    ) {
-        return true;
-    }
-    if let (Some(_), Some(_)) = (
-        old.as_any_mut().and_then(|a| a.downcast_mut::<Spacer>()),
-        new.as_any().and_then(|a| a.downcast_ref::<Spacer>()),
-    ) {
-        return true;
-    }
-    if let (Some(_), Some(_)) = (
-        old.as_any_mut().and_then(|a| a.downcast_mut::<VRule>()),
-        new.as_any().and_then(|a| a.downcast_ref::<VRule>()),
-    ) {
-        return true;
-    }
-
-    // Custom components can opt into state-preserving updates explicitly.
-    old.update_from(new)
-}
-
-fn reconcile_node(
-    old: &mut UiRoot,
-    new: &mut UiRoot,
-    old_id: NodeId,
-    new_id: NodeId,
-    handler_pairs: &mut Vec<(NodeId, NodeId)>,
-    outcome: &mut ReconcileOutcome,
-) {
-    if !old.tree.is_alive(old_id) || !new.tree.is_alive(new_id) {
-        return;
-    }
-    handler_pairs.push((new_id, old_id));
-
-    let old_rect = old.tree.local_rect(old_id);
-    let new_rect = new.tree.local_rect(new_id);
-    let old_dirty = old.tree.node(old_id).dirty;
-    let changed = !node_equivalent(old.tree.node(old_id), new.tree.node(new_id))
-        || !old_dirty.is_empty();
-    if changed {
-        outcome.include(old_rect);
-        outcome.include(new_rect);
-        outcome.changed(old_id);
-    }
-
-    // Move the ownership decision out of the match: when an in-place update
-    // succeeds the old box is retained; otherwise the fresh box is installed.
-    let replaced = match (old.take_component(old_id), new.take_component(new_id)) {
-        (Some(mut old_component), Some(new_component)) => {
-            if update_builtin(&mut old_component, new_component.as_ref()) {
-                old.put_component(old_id, old_component);
-                false
-            } else {
-                old.put_component(old_id, new_component);
-                true
-            }
-        }
-        (Some(_), None) => true,
-        (None, Some(new_component)) => {
-            old.put_component(old_id, new_component);
-            true
-        }
-        (None, None) => false,
-    };
-
-    let source = new.tree.node(new_id).clone();
-    copy_node(old.tree.node_mut(old_id), &source);
-    if changed || replaced {
-        old.tree.node_mut(old_id).dirty.insert(DirtyFlags::ALL);
-        outcome.include(old_rect);
-        outcome.include(new_rect);
-        outcome.changed(old_id);
-        mark_ancestors(old, old_id);
-    }
-
-    let structural_children = reconcile_list(
-        old, new, old_id, new_id, false, replaced, handler_pairs, outcome,
-    );
-    let structural_raw = reconcile_list(
-        old, new, old_id, new_id, true, replaced, handler_pairs, outcome,
-    );
-    if structural_children || structural_raw {
-        outcome.include(old_rect);
-        outcome.include(new_rect);
-        outcome.changed(old_id);
-        old.tree.node_mut(old_id).dirty.insert(
-            DirtyFlags::MEASURE.union(DirtyFlags::SIZE).union(DirtyFlags::DISPLAY_LIST),
-        );
-        mark_ancestors(old, old_id);
-    }
-}
-
-/// Reconcile one relationship list (`children` or `raw_children`). Keyed nodes
-/// are matched first; unkeyed nodes use their position among unkeyed siblings.
-fn reconcile_list(
-    old: &mut UiRoot,
-    new: &mut UiRoot,
-    old_parent: NodeId,
-    new_parent: NodeId,
-    raw: bool,
-    replace_internal: bool,
-    handler_pairs: &mut Vec<(NodeId, NodeId)>,
-    outcome: &mut ReconcileOutcome,
-) -> bool {
-    let old_ids = if raw {
-        old.tree.node(old_parent).raw_children.clone()
-    } else {
-        old.tree.node(old_parent).children.clone()
-    };
-    let new_ids = if raw {
-        new.tree.node(new_parent).raw_children.clone()
-    } else {
-        new.tree.node(new_parent).children.clone()
-    };
-
-    let mut matches = vec![None; new_ids.len()];
-    let mut used = HashSet::new();
-
-    // Keyed matching is deliberately independent of class: a keyed node may
-    // change component type and still retain its NodeId while being replaced.
-    for (index, new_id) in new_ids.iter().copied().enumerate() {
-        let key = new.tree.node(new_id).key.clone();
-        let Some(key) = key else { continue };
-        let typed = new.tree.node(new_id).typed_element;
-        for old_id in &old_ids {
-            if used.contains(old_id) {
-                continue;
-            }
-            let old_node = old.tree.node(*old_id);
-            if (replace_internal && !old_node.typed_element)
-                || old_node.typed_element != typed
-                || old_node.key.as_ref() != Some(&key)
-            {
-                continue;
-            }
-            matches[index] = Some(*old_id);
-            used.insert(*old_id);
-            break;
-        }
-    }
-
-    // Unkeyed matching follows the usual positional reconciliation rule.
-    // If the component itself was replaced, its internal (non-typed) children
-    // must come from the new component too; only explicitly declared children
-    // are eligible for identity-preserving matches.
-    for (index, new_id) in new_ids.iter().copied().enumerate() {
-        if matches[index].is_some() || new.tree.node(new_id).key.is_some() {
+    while let Some(child) = stack.pop() {
+        if !root.tree.is_alive(child) {
             continue;
         }
-        let typed = new.tree.node(new_id).typed_element;
-        let ordinal = new_ids[..index]
-            .iter()
-            .filter(|id| {
-                new.tree.node(**id).key.is_none()
-                    && new.tree.node(**id).typed_element == typed
-            })
-            .count();
-        // Compute candidates before removing used IDs. Otherwise each
-        // unkeyed match would shift all following siblings by one position.
-        let candidates: Vec<NodeId> = old_ids
-            .iter()
-            .copied()
-            .filter(|id| {
-                old.tree.node(*id).key.is_none()
-                    && old.tree.node(*id).typed_element == typed
-                    && (!replace_internal || old.tree.node(*id).typed_element)
-            })
-            .collect();
-        if let Some(old_id) = candidates.get(ordinal).copied() {
-            if !used.contains(&old_id) {
-                matches[index] = Some(old_id);
-                used.insert(old_id);
+        let (children, raw) = {
+            let n = root.tree.node_mut(child);
+            n.actual = Size::default();
+            n.dirty.insert(
+                DirtyFlags::MEASURE
+                    .union(DirtyFlags::SIZE)
+                    .union(DirtyFlags::DISPLAY_LIST),
+            );
+            (n.children.clone(), n.raw_children.clone())
+        };
+        stack.extend(children);
+        stack.extend(raw);
+    }
+}
+
+fn attach_handlers<Message>(
+    handlers: &mut UiHandlers<Message>,
+    id: NodeId,
+    click: Option<super::ClickHandler<Message>>,
+    drag: Option<super::DragHandler<Message>>,
+    hover: Option<super::HoverHandler<Message>>,
+    wheel: Option<super::WheelHandler<Message>>,
+    input: Option<super::InputHandler<Message>>,
+) {
+    if let Some(h) = click {
+        handlers.clicks.insert(id, h);
+    }
+    if let Some(h) = drag {
+        handlers.drags.insert(id, h);
+    }
+    if let Some(h) = hover {
+        handlers.hovers.insert(id, h);
+    }
+    if let Some(h) = wheel {
+        handlers.wheels.insert(id, h);
+    }
+    if let Some(h) = input {
+        handlers.inputs.insert(id, h);
+    }
+}
+
+/// Structural check used by the unchanged-view fast path. It verifies that the
+/// retained typed tree still mirrors the declaration before handlers are
+/// remapped without touching any component or node fields.
+pub(super) fn structure_matches<Message>(
+    root: &UiRoot,
+    id: NodeId,
+    decl: &DeclNode<Message>,
+) -> bool {
+    if !root.tree.is_alive(id) {
+        return false;
+    }
+    let node = root.tree.node(id);
+    if !node.typed_element
+        || node.class_name != decl_class_name(&decl.kind)
+        || node.declaration_hash != decl.local_hash
+        || node.key.as_deref() != decl.key.as_deref()
+    {
+        return false;
+    }
+    let mut old_children = node
+        .children
+        .iter()
+        .copied()
+        .filter(|child| root.tree.node(*child).typed_element);
+    for child in &decl.children {
+        let Some(old) = old_children.next() else {
+            return false;
+        };
+        if !structure_matches(root, old, child) {
+            return false;
+        }
+    }
+    old_children.next().is_none()
+}
+
+/// Consume a declaration and map its handlers onto the retained tree without
+/// mutating nodes/components. Caller must have verified `structure_matches`.
+pub(super) fn attach_decl_handlers<Message>(
+    root: &UiRoot,
+    id: NodeId,
+    decl: DeclNode<Message>,
+    handlers: &mut UiHandlers<Message>,
+) -> bool {
+    if !root.tree.is_alive(id) {
+        return false;
+    }
+    let DeclNode { click, drag, hover, wheel, input, children, .. } = decl;
+    attach_handlers(handlers, id, click, drag, hover, wheel, input);
+    let mut old_children = root.tree.node(id).children.iter().copied().filter(|child| {
+        root.tree.is_alive(*child) && root.tree.node(*child).typed_element
+    });
+    for child in children {
+        let Some(old) = old_children.next() else {
+            return false;
+        };
+        if !attach_decl_handlers(root, old, child, handlers) {
+            return false;
+        }
+    }
+    old_children.next().is_none()
+}
+
+fn create_from_decl<Message>(
+    root: &mut UiRoot,
+    decl: DeclNode<Message>,
+    parent: Option<NodeId>,
+    handlers: &mut UiHandlers<Message>,
+    outcome: &mut ReconcileOutcome,
+) -> NodeId {
+    let DeclNode {
+        key,
+        mut kind,
+        style,
+        click,
+        drag,
+        hover,
+        wheel,
+        input,
+        children,
+        local_hash,
+        has_input: _,
+    } = decl;
+    let comp = instantiate_component(&mut kind, &style);
+    let id = root.mount(comp, parent);
+    {
+        let node = root.tree.node_mut(id);
+        node.key = key.map(|k| k.into_owned());
+        node.typed_element = true;
+        node.declaration_hash = local_hash;
+        node.dirty.insert(DirtyFlags::ALL);
+    }
+    apply_style(root, id, &style);
+    attach_handlers(handlers, id, click, drag, hover, wheel, input);
+    outcome.changed(id);
+    for child in children {
+        create_from_decl(root, child, Some(id), handlers, outcome);
+    }
+    id
+}
+
+pub(super) fn build_decl_root<Message>(
+    width: f32,
+    height: f32,
+    decl: DeclNode<Message>,
+    handlers: &mut UiHandlers<Message>,
+) -> UiRoot {
+    let mut root = UiRoot::new(width, height);
+    let mut outcome = ReconcileOutcome::new();
+    let id = create_from_decl(&mut root, decl, None, handlers, &mut outcome);
+    debug_assert_eq!(id, 0);
+    root
+}
+
+/// Reconcile one retained node against its declaration. Returns whether the
+/// node (or its subtree) structurally changed.
+fn has_internal_children(root: &UiRoot, id: NodeId) -> bool {
+    let node = root.tree.node(id);
+    node.children
+        .iter()
+        .chain(node.raw_children.iter())
+        .any(|&child| root.tree.is_alive(child) && !root.tree.node(child).typed_element)
+}
+
+fn reconcile_node<Message>(
+    root: &mut UiRoot,
+    id: NodeId,
+    decl: DeclNode<Message>,
+    handlers: &mut UiHandlers<Message>,
+    outcome: &mut ReconcileOutcome,
+) -> bool {
+    if !root.tree.is_alive(id) {
+        return false;
+    }
+    let old_rect = root.tree.local_rect(id);
+    let old_dirty = root.tree.node(id).dirty;
+    let old_local_hash = root.tree.node(id).declaration_hash;
+    let old_class = root.tree.node(id).class_name;
+    let DeclNode {
+        key,
+        mut kind,
+        style,
+        click,
+        drag,
+        hover,
+        wheel,
+        input,
+        children,
+        local_hash,
+        has_input: _,
+    } = decl;
+    let class_name = decl_class_name(&kind);
+    let decl_changed = old_local_hash != local_hash;
+    let mut component_changed = false;
+    let mut reinitialized = false;
+    let mut class_replaced = false;
+    let mut preserve_layout = false;
+
+    if old_class != class_name {
+        class_replaced = true;
+        if let Some(comp) = instantiate_component(&mut kind, &style) {
+            root.replace_component_in_place(id, comp);
+            reinitialized = true;
+        } else {
+            root.take_component(id);
+            root.reinit_node(id);
+            reinitialized = true;
+        }
+        component_changed = true;
+        if id == 0 {
+            outcome.full_repaint = true;
+        }
+    } else {
+        match &mut kind {
+            DeclKind::Custom { component: new_comp } => {
+                if let Some(new_component) = new_comp.take() {
+                    if let Some(mut old_component) = root.take_component(id) {
+                        match old_component.update_from_with_status(new_component.as_ref()) {
+                            Some(false) => {
+                                // The declaration and all component-owned visual
+                                // properties are unchanged. Keep the retained
+                                // component and its display list untouched.
+                                root.put_component(id, old_component);
+                            }
+                            Some(true) => {
+                                root.put_component(id, old_component);
+                                if has_internal_children(root, id) {
+                                    // Preserve the legacy lifecycle for
+                                    // components which own internal children.
+                                    root.reinit_node(id);
+                                    reinitialized = true;
+                                } else {
+                                    root.refresh_component_children(id);
+                                    if has_internal_children(root, id) {
+                                        // A property update created internal
+                                        // children; rebuild them exactly once.
+                                        root.reinit_node(id);
+                                        reinitialized = true;
+                                    } else {
+                                        // No internal children: a visual update
+                                        // must not reset the retained geometry.
+                                        preserve_layout = true;
+                                    }
+                                }
+                                component_changed = true;
+                            }
+                            None => {
+                                root.replace_component_in_place(id, new_component);
+                                reinitialized = true;
+                                component_changed = true;
+                            }
+                        }
+                    } else {
+                        root.replace_component_in_place(id, new_component);
+                        reinitialized = true;
+                        component_changed = true;
+                    }
+                }
+            }
+            _ => {
+                if let Some(mut old_component) = root.take_component(id) {
+                    match update_builtin_fields(old_component.as_mut(), &kind, &style) {
+                        Some(fields_changed) => {
+                            root.put_component(id, old_component);
+                            if fields_changed {
+                                component_changed = true;
+                            }
+                        }
+                        None => {
+                            if let Some(comp) = instantiate_component(&mut kind, &style) {
+                                root.replace_component_in_place(id, comp);
+                                reinitialized = true;
+                                component_changed = true;
+                            } else {
+                                root.put_component(id, old_component);
+                            }
+                        }
+                    }
+                } else if let Some(comp) = instantiate_component(&mut kind, &style) {
+                    root.replace_component_in_place(id, comp);
+                    reinitialized = true;
+                    component_changed = true;
+                } else {
+                    component_changed = true;
+                }
             }
         }
+    }
+
+    let preserve_layout = preserve_layout
+        && !class_replaced
+        && !decl_changed
+        && (old_dirty.bits() & DirtyFlags::MEASURE.union(DirtyFlags::SIZE).bits() == 0);
+    let needs_refresh = class_replaced
+        || decl_changed
+        || component_changed
+        || !old_dirty.is_empty();
+    if needs_refresh {
+        if !reinitialized && !preserve_layout {
+            root.reinit_node(id);
+        }
+        if !preserve_layout {
+            apply_style(root, id, &style);
+            invalidate_descendants_layout(root, id);
+        }
+        {
+            let node = root.tree.node_mut(id);
+            node.key = key.map(|k| k.into_owned());
+            node.typed_element = true;
+            node.declaration_hash = local_hash;
+            if preserve_layout {
+                node.dirty.insert(DirtyFlags::DISPLAY_LIST);
+            } else {
+                node.dirty.insert(DirtyFlags::ALL);
+            }
+        }
+        outcome.include(old_rect);
+        outcome.changed(id);
+        if !preserve_layout {
+            mark_ancestors(root, id);
+        }
+    }
+
+    attach_handlers(handlers, id, click, drag, hover, wheel, input);
+    let structural = reconcile_children(root, id, children, handlers, outcome);
+    structural
+}
+
+/// Match declaration children against the retained node's typed children and
+/// reconcile, adopt, or remove them. Internal component-created children are
+/// preserved in place ahead of the typed children.
+fn reconcile_children<Message>(
+    root: &mut UiRoot,
+    parent: NodeId,
+    children: Vec<DeclNode<Message>>,
+    handlers: &mut UiHandlers<Message>,
+    outcome: &mut ReconcileOutcome,
+) -> bool {
+    let (old_all, old_typed): (Vec<NodeId>, Vec<NodeId>) = {
+        let node = root.tree.node(parent);
+        let typed: Vec<NodeId> = node
+            .children
+            .iter()
+            .copied()
+            .filter(|c| root.tree.is_alive(*c) && root.tree.node(*c).typed_element)
+            .collect();
+        (node.children.clone(), typed)
+    };
+    if children.is_empty() && old_typed.is_empty() {
+        return false;
+    }
+
+    let mut matches: Vec<Option<NodeId>> = vec![None; children.len()];
+    let mut used = vec![false; old_typed.len()];
+    {
+        let mut keyed: HashMap<&str, VecDeque<usize>> = HashMap::new();
+        for (index, old_id) in old_typed.iter().copied().enumerate() {
+            if let Some(key) = root.tree.node(old_id).key.as_deref() {
+                keyed.entry(key).or_default().push_back(index);
+            }
+        }
+        for (new_index, decl) in children.iter().enumerate() {
+            let Some(key) = decl.key.as_deref() else { continue };
+            if let Some(queue) = keyed.get_mut(key) {
+                if let Some(old_index) = queue.pop_front() {
+                    used[old_index] = true;
+                    matches[new_index] = Some(old_typed[old_index]);
+                }
+            }
+        }
+    }
+    let old_unkeyed: Vec<usize> = old_typed
+        .iter()
+        .enumerate()
+        .filter(|(_, id)| root.tree.node(**id).key.is_none())
+        .map(|(i, _)| i)
+        .collect();
+    let mut ordinal = 0usize;
+    for (new_index, decl) in children.iter().enumerate() {
+        if matches[new_index].is_some() || decl.key.is_some() {
+            continue;
+        }
+        if let Some(old_index) = old_unkeyed.get(ordinal).copied() {
+            if !used[old_index] {
+                used[old_index] = true;
+                matches[new_index] = Some(old_typed[old_index]);
+            }
+        }
+        ordinal += 1;
     }
 
     let mut structural = false;
-    for old_id in &old_ids {
-        if !used.contains(old_id) {
-            outcome.include(old.tree.local_rect(*old_id));
-            old.remove_subtree(*old_id);
-            outcome.changed(*old_id);
+    for (old_index, old_id) in old_typed.iter().copied().enumerate() {
+        if !used[old_index] {
+            outcome.include(root.tree.local_rect(old_id));
+            root.remove_subtree(old_id);
+            outcome.changed(old_id);
             structural = true;
         }
     }
 
-    let mut result = Vec::with_capacity(new_ids.len());
-    for (index, new_id) in new_ids.iter().copied().enumerate() {
+    let mut result = Vec::with_capacity(children.len());
+    for (index, decl) in children.into_iter().enumerate() {
         if let Some(old_id) = matches[index] {
-            reconcile_node(old, new, old_id, new_id, handler_pairs, outcome);
+            let child_structural = reconcile_node(root, old_id, decl, handlers, outcome);
+            structural |= child_structural;
             result.push(old_id);
         } else {
-            result.push(adopt_subtree(old, new, new_id, handler_pairs, outcome));
+            let new_id = create_from_decl(root, decl, Some(parent), handlers, outcome);
+            result.push(new_id);
             structural = true;
         }
     }
-    if old_ids != result {
+    let old_typed_order: Vec<NodeId> = old_typed.iter().copied().filter(|id| root.tree.is_alive(*id)).collect();
+    if old_typed_order != result {
         structural = true;
     }
-
-    {
-        let parent = old.tree.node_mut(old_parent);
-        if raw {
-            parent.raw_children = result.clone();
-        } else {
-            parent.children = result.clone();
+    if structural || old_all.iter().filter(|id| root.tree.is_alive(**id)).count() != old_all.len() {
+        // Preserve internal children order and place reconciled typed children
+        // after them. New nodes mounted above were appended to `children` by
+        // mount(), so rebuild the parent list deterministically.
+        let mut next_children = Vec::new();
+        for id in old_all {
+            if root.tree.is_alive(id) && !root.tree.node(id).typed_element {
+                next_children.push(id);
+            }
         }
-    }
-    for child in result {
-        old.tree.node_mut(child).parent = Some(old_parent);
-    }
-
-    if structural {
-        outcome.include(old.tree.local_rect(old_parent));
-        outcome.include(new.tree.local_rect(new_parent));
-        outcome.changed(old_parent);
+        for id in &result {
+            if root.tree.is_alive(*id) {
+                root.tree.node_mut(*id).parent = Some(parent);
+                next_children.push(*id);
+            }
+        }
+        root.tree.node_mut(parent).children = next_children;
+        root.tree.node_mut(parent).dirty.insert(
+            DirtyFlags::MEASURE.union(DirtyFlags::SIZE).union(DirtyFlags::DISPLAY_LIST),
+        );
+        outcome.changed(parent);
+        outcome.include(root.tree.local_rect(parent));
+        mark_ancestors(root, parent);
+        structural = true;
     }
     structural
 }
 
-/// Move a fresh subtree into the retained arena. New nodes receive fresh IDs;
-/// existing matched nodes never go through this path.
-fn adopt_subtree(
-    old: &mut UiRoot,
-    new: &mut UiRoot,
-    new_id: NodeId,
-    handler_pairs: &mut Vec<(NodeId, NodeId)>,
-    outcome: &mut ReconcileOutcome,
-) -> NodeId {
-    let source = new.tree.node(new_id).clone();
-    let old_id = old.tree.add_node(source.class_name);
+/// Merge a declaration tree directly into the retained tree.
+pub(super) fn reconcile_decl<Message>(
+    root: &mut UiRoot,
+    decl: DeclNode<Message>,
+    handlers: &mut UiHandlers<Message>,
+) -> ReconcileOutcome {
+    let mut outcome = ReconcileOutcome::new();
+    if let DeclKind::Application { width, height, .. } = &decl.kind {
+        let size = Size::new(*width, *height);
+        if root.size != size {
+            outcome.full_repaint = true;
+            root.size = size;
+            root.tree.node_mut(0).dirty.insert(DirtyFlags::ALL);
+        }
+    }
+    if root.tree.node(0).class_name != decl_class_name(&decl.kind) {
+        outcome.full_repaint = true;
+    }
+    let _ = reconcile_node(root, 0, decl, handlers, &mut outcome);
+    if root.tree.node(0).dirty.contains(DirtyFlags::ALL)
+        && outcome.changed_ids.contains(&0)
     {
-        let dst = old.tree.node_mut(old_id);
-        *dst = source;
-        dst.parent = None;
-        dst.children.clear();
-        dst.raw_children.clear();
-        dst.alive = true;
-        dst.dirty = DirtyFlags::ALL;
+        outcome.include(root.tree.local_rect(0));
     }
-    if let Some(component) = new.take_component(new_id) {
-        old.put_component(old_id, component);
-    }
-    handler_pairs.push((new_id, old_id));
-    outcome.include(new.tree.local_rect(new_id));
-    outcome.changed(old_id);
-
-    for raw in [false, true] {
-        let children = if raw {
-            new.tree.node(new_id).raw_children.clone()
-        } else {
-            new.tree.node(new_id).children.clone()
-        };
-        let mut adopted = Vec::with_capacity(children.len());
-        for child in children {
-            adopted.push(adopt_subtree(old, new, child, handler_pairs, outcome));
-        }
-        {
-            let parent = old.tree.node_mut(old_id);
-            if raw {
-                parent.raw_children = adopted.clone();
-            } else {
-                parent.children = adopted.clone();
-            }
-        }
-        for child in adopted {
-            old.tree.node_mut(child).parent = Some(old_id);
-        }
-    }
-    old_id
+    outcome
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::typed_ui::ClickHandler;
+    use crate::core::Node;
 
     #[test]
-    fn handler_remap_does_not_overwrite_overlapping_arena_ids() {
-        let mut handlers = UiHandlers::new();
-        handlers.clicks.insert(1, ClickHandler::Message("first"));
-        handlers.clicks.insert(2, ClickHandler::Message("second"));
+    fn keyed_matching_uses_hash_map_and_preserves_duplicate_order() {
+        // Pure ordering check independent of UiRoot: the helper logic mirrors
+        // reconcile_children's keyed lookup.
+        let mut keyed: HashMap<&str, VecDeque<usize>> = HashMap::new();
+        for (index, key) in ["a", "b", "a"].iter().enumerate() {
+            keyed.entry(key).or_default().push_back(index);
+        }
+        assert_eq!(keyed.get_mut("a").unwrap().pop_front(), Some(0));
+        assert_eq!(keyed.get_mut("a").unwrap().pop_front(), Some(2));
+    }
 
-        // ID 2 is both a fresh source and a retained destination. A one-pass
-        // in-place remap would lose the second handler here.
-        remap_collected(&mut handlers, &[(1, 2), (2, 3)]);
-
-        assert!(matches!(handlers.clicks.get(&2), Some(ClickHandler::Message("first"))));
-        assert!(matches!(handlers.clicks.get(&3), Some(ClickHandler::Message("second"))));
-        assert!(!handlers.clicks.contains_key(&1));
+    #[test]
+    fn reinit_node_preserves_typed_children() {
+        let mut root = UiRoot::new(300.0, 200.0);
+        let parent = root.mount(Some(Box::new(VBox::new())), None);
+        let child = root.mount(Some(Box::new(Label::new("child"))), Some(parent));
+        root.tree.node_mut(child).typed_element = true;
+        root.reinit_node(parent);
+        let n = root.tree.node(parent);
+        assert!(n.children.contains(&child));
+        assert_eq!(n.typed_element, false);
+        let _ = Node::new("test");
     }
 }

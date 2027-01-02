@@ -1,14 +1,16 @@
 //! Direct3D 11 renderer for the native Flex Windows host (`typed_ui::native`).
 //!
-//! Replays the same `rustflash_render::gpu::GpuScene` solid-fill triangle
-//! stream that `FlexDemo.html` feeds to WebGL2, so the desktop host shares the
+//! Replays the same `rustflash_render::gpu::GpuScene` solid-fill and gradient
+//! triangle streams that `FlexDemo.html` feeds to WebGL2, so the desktop host shares the
 //! Flex GPU scene builder with the web build and falls back to the CPU/GDI
 //! painter when hardware D3D11 cannot be created.
 
-use rustflash_render::gpu::{GpuScene, CMD_SOLID, CMD_STRIDE};
+use rustflash_render::gpu::{
+    GpuScene, CMD_CLIP_POP, CMD_CLIP_PUSH, CMD_GRADIENT, CMD_SOLID, CMD_STRIDE, GRAD_STRIDE, RAMP_BYTES,
+};
 use std::ffi::c_void;
 use windows::core::{BOOL, PCSTR};
-use windows::Win32::Foundation::{HMODULE, HWND};
+use windows::Win32::Foundation::{HMODULE, RECT, HWND};
 use windows::Win32::Graphics::Direct3D::Fxc::D3DCompile;
 use windows::Win32::Graphics::Direct3D::{
     ID3DBlob, D3D_DRIVER_TYPE_HARDWARE, D3D_FEATURE_LEVEL, D3D_FEATURE_LEVEL_10_0, D3D_FEATURE_LEVEL_10_1,
@@ -40,12 +42,44 @@ PSIn vs_main(VSIn i) {
 "#;
 
 const PS_SRC: &[u8] = br#"
+cbuffer GradientCB : register(b1) {
+    float2 uOutput;
+    float2 uScene;
+    float4 uM;
+    float2 uT;
+    float uRampV;
+    int uLinear;
+    int uMode;
+    int uPad;
+    int uPad2;
+    int uPad3;
+};
+Texture2D<float4> uRamp : register(t0);
+SamplerState uRampSampler : register(s0);
 struct PSIn {
     float4 pos : SV_Position;
     float4 col : COLOR0;
 };
 float4 ps_main(PSIn i) : SV_Target {
-    return i.col;
+    if (uMode == 0) {
+        return i.col;
+    }
+    // Match the WebGL gradient path. D3D's SV_Position already uses a
+    // top-left origin, so no additional Y flip is needed here.
+    float2 scene_pos = i.pos.xy * (uScene / uOutput);
+    float px = floor(scene_pos.x);
+    float py = floor(scene_pos.y);
+    float gx = (uM.x * px + uM.z * py) / 256.0 + uT.x;
+    float gy = (uM.y * px + uM.w * py) / 256.0 + uT.y;
+    int idx;
+    if (uLinear != 0) {
+        idx = (int)floor(gx / 32768.0) + 128;
+    } else {
+        idx = (int)floor(sqrt(gx * gx + gy * gy) / 16384.0);
+    }
+    idx = clamp(idx, 0, 256);
+    float v = (float(idx) + 0.5) / 257.0;
+    return uRamp.Sample(uRampSampler, float2(v, uRampV));
 }
 "#;
 
@@ -86,6 +120,22 @@ fn compile_shader(src: &[u8], entry: &[u8], target: &[u8]) -> Result<(ID3DBlob, 
     Ok((blob, bytes))
 }
 
+/// D3D11 constant-buffer payload; the total size must be 16-byte aligned.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct GradientConstants {
+    output: [f32; 2],
+    scene: [f32; 2],
+    m: [f32; 4],
+    t: [f32; 2],
+    ramp_v: f32,
+    linear: i32,
+    mode: i32,
+    pad: i32,
+    pad2: i32,
+    pad3: i32,
+}
+
 pub struct D3dRenderer {
     device: ID3D11Device,
     context: ID3D11DeviceContext,
@@ -99,6 +149,11 @@ pub struct D3dRenderer {
     input_layout: ID3D11InputLayout,
     raster_state: ID3D11RasterizerState,
     blend_state: ID3D11BlendState,
+    gradient_cb: ID3D11Buffer,
+    ramp_tex: Option<ID3D11Texture2D>,
+    ramp_view: Option<ID3D11ShaderResourceView>,
+    ramp_sampler: ID3D11SamplerState,
+    ramp_count: usize,
     width: u32,
     height: u32,
 }
@@ -216,6 +271,7 @@ impl D3dRenderer {
         raster_desc.FrontCounterClockwise = BOOL(0);
         raster_desc.DepthClipEnable = BOOL(1);
         raster_desc.MultisampleEnable = BOOL(if sample_count > 1 { 1 } else { 0 });
+        raster_desc.ScissorEnable = BOOL(1);
         let raster_state = {
             let mut out: Option<ID3D11RasterizerState> = None;
             unsafe { device.CreateRasterizerState(&raster_desc, Some(&mut out)) }
@@ -249,6 +305,30 @@ impl D3dRenderer {
             width,
             height,
         )?;
+        let gradient_cb = create_mutable_buffer(
+            &device,
+            &[GradientConstants::default()],
+            std::mem::size_of::<GradientConstants>(),
+            D3D11_BIND_CONSTANT_BUFFER,
+        )?;
+        let ramp_sampler = {
+            let desc = D3D11_SAMPLER_DESC {
+                Filter: D3D11_FILTER_MIN_MAG_MIP_POINT,
+                AddressU: D3D11_TEXTURE_ADDRESS_CLAMP,
+                AddressV: D3D11_TEXTURE_ADDRESS_CLAMP,
+                AddressW: D3D11_TEXTURE_ADDRESS_CLAMP,
+                MipLODBias: 0.0,
+                MaxAnisotropy: 1,
+                ComparisonFunc: D3D11_COMPARISON_NEVER,
+                BorderColor: [0.0; 4],
+                MinLOD: 0.0,
+                MaxLOD: f32::MAX,
+            };
+            let mut out: Option<ID3D11SamplerState> = None;
+            unsafe { device.CreateSamplerState(&desc, Some(&mut out)) }
+                .map_err(|e| format!("CreateSamplerState: {e}"))?;
+            out.ok_or_else(|| "no ramp sampler".to_string())?
+        };
 
         Ok(Self {
             device,
@@ -263,6 +343,11 @@ impl D3dRenderer {
             input_layout,
             raster_state,
             blend_state,
+            gradient_cb,
+            ramp_tex: None,
+            ramp_view: None,
+            ramp_sampler,
+            ramp_count: 0,
             width,
             height,
         })
@@ -299,11 +384,49 @@ impl D3dRenderer {
         Ok(())
     }
 
-    /// Render a Flex GPU scene to the swap chain and present it.
+    /// Render a Flex GPU scene at its native framebuffer size.
+    #[allow(dead_code)]
     pub fn render(&mut self, scene: &GpuScene) -> Result<(), String> {
+        let width = scene.view_w.max(1) as u32;
+        let height = scene.view_h.max(1) as u32;
+        self.render_to(scene, width, height)
+    }
+
+    /// Render a scene into a possibly different physical output size.
+    /// Scene coordinates remain in framebuffer space; the viewport scales them
+    /// to the output window (used for DPI-aware native hosting).
+    pub fn render_to(
+        &mut self,
+        scene: &GpuScene,
+        output_width: u32,
+        output_height: u32,
+    ) -> Result<(), String> {
         let vw = scene.view_w.max(1) as u32;
         let vh = scene.view_h.max(1) as u32;
-        self.resize(vw, vh)?;
+        let output_width = output_width.max(1);
+        let output_height = output_height.max(1);
+        self.resize(output_width, output_height)?;
+        if scene.grad_count > 0 {
+            let mut ramp_data = scene.ramps.clone();
+            ramp_data.resize(scene.grad_count * RAMP_BYTES, 0);
+            if self.ramp_count != scene.grad_count || self.ramp_tex.is_none() {
+                let (tex, view) = make_ramp_texture(&self.device, &ramp_data, scene.grad_count)?;
+                self.ramp_tex = Some(tex);
+                self.ramp_view = Some(view);
+                self.ramp_count = scene.grad_count;
+            } else if let Some(tex) = self.ramp_tex.as_ref() {
+                unsafe {
+                    self.context.UpdateSubresource(
+                        tex,
+                        0,
+                        None,
+                        ramp_data.as_ptr() as *const c_void,
+                        (257 * 4) as u32,
+                        0,
+                    );
+                }
+            }
+        }
         if scene.commands.is_empty() || scene.vertices.is_empty() || scene.indices.is_empty() {
             // Still clear/present so resize shows the background color.
         }
@@ -325,13 +448,21 @@ impl D3dRenderer {
             let viewport = D3D11_VIEWPORT {
                 TopLeftX: 0.0,
                 TopLeftY: 0.0,
-                Width: vw as f32,
-                Height: vh as f32,
+                Width: output_width as f32,
+                Height: output_height as f32,
                 MinDepth: 0.0,
                 MaxDepth: 1.0,
             };
             self.context.RSSetViewports(Some(&[viewport]));
             self.context.RSSetState(&self.raster_state);
+            let full_scissor = RECT {
+                left: 0,
+                top: 0,
+                right: output_width as i32,
+                bottom: output_height as i32,
+            };
+            self.context.RSSetScissorRects(Some(&[full_scissor]));
+            let mut scissor_stack = vec![full_scissor];
             self.context
                 .OMSetBlendState(&self.blend_state, None, 0xFFFF_FFFF);
             self.context.IASetInputLayout(&self.input_layout);
@@ -372,18 +503,119 @@ impl D3dRenderer {
                     .IASetIndexBuffer(&ib, DXGI_FORMAT_R32_UINT, 0);
                 let cbs = [Some(cb)];
                 self.context.VSSetConstantBuffers(0, Some(&cbs));
+                let gradient_cb = self.gradient_cb.clone();
+                let gradient_cbs = [Some(gradient_cb.clone())];
+                self.context.PSSetConstantBuffers(1, Some(&gradient_cbs));
+                let samplers = [Some(self.ramp_sampler.clone())];
+                self.context.PSSetSamplers(0, Some(&samplers));
 
+                let mut gradient = GradientConstants {
+                    output: [output_width as f32, output_height as f32],
+                    scene: [vw as f32, vh as f32],
+                    ..GradientConstants::default()
+                };
                 let cmds = &scene.commands;
                 let n = cmds.len() / CMD_STRIDE;
                 for i in 0..n {
                     let o = i * CMD_STRIDE;
                     let kind = cmds[o];
-                    if kind == CMD_SOLID {
-                        self.context
-                            .DrawIndexed(cmds[o + 2], cmds[o + 1], 0);
+                    match kind {
+                        CMD_SOLID => {
+                            gradient.mode = 0;
+                            self.context.UpdateSubresource(
+                                &gradient_cb,
+                                0,
+                                None,
+                                &gradient as *const GradientConstants as *const c_void,
+                                0,
+                                0,
+                            );
+                            self.context
+                                .DrawIndexed(cmds[o + 2], cmds[o + 1], 0);
+                        }
+                        CMD_GRADIENT => {
+                            let mat = cmds[o + 3] as usize;
+                            if mat >= scene.grad_count {
+                                continue;
+                            }
+                            let gp = mat * GRAD_STRIDE;
+                            if gp + 7 >= scene.grad_params.len() {
+                                continue;
+                            }
+                            let Some(view) = self.ramp_view.clone() else {
+                                continue;
+                            };
+                            gradient.m = [
+                                scene.grad_params[gp] as f32,
+                                scene.grad_params[gp + 1] as f32,
+                                scene.grad_params[gp + 2] as f32,
+                                scene.grad_params[gp + 3] as f32,
+                            ];
+                            gradient.t = [
+                                scene.grad_params[gp + 4] as f32,
+                                scene.grad_params[gp + 5] as f32,
+                            ];
+                            gradient.ramp_v =
+                                (mat as f32 + 0.5) / scene.grad_count as f32;
+                            gradient.linear = scene.grad_params[gp + 6];
+                            gradient.mode = 1;
+                            self.context.UpdateSubresource(
+                                &gradient_cb,
+                                0,
+                                None,
+                                &gradient as *const GradientConstants as *const c_void,
+                                0,
+                                0,
+                            );
+                            let views = [Some(view)];
+                            self.context.PSSetShaderResources(0, Some(&views));
+                            self.context
+                                .DrawIndexed(cmds[o + 2], cmds[o + 1], 0);
+                        }
+                        CMD_CLIP_PUSH => {
+                            let start = cmds[o + 1] as usize;
+                            let Some(&first) = scene.indices.get(start) else { continue };
+                            let Some(&last) = scene.indices.get(start + 2) else { continue };
+                            let Some(&p0) = scene.vertices.get(first as usize) else { continue };
+                            let Some(&p2) = scene.vertices.get(last as usize) else { continue };
+                            let sx = output_width as f32 / vw.max(1) as f32;
+                            let sy = output_height as f32 / vh.max(1) as f32;
+                            let mut rect = RECT {
+                                left: (p0.x * sx).floor() as i32,
+                                top: (p0.y * sy).floor() as i32,
+                                right: (p2.x * sx).ceil() as i32,
+                                bottom: (p2.y * sy).ceil() as i32,
+                            };
+                            rect.left = rect.left.clamp(0, output_width as i32);
+                            rect.top = rect.top.clamp(0, output_height as i32);
+                            rect.right = rect.right.clamp(0, output_width as i32);
+                            rect.bottom = rect.bottom.clamp(0, output_height as i32);
+                            let parent = *scissor_stack.last().unwrap();
+                            rect.left = rect.left.max(parent.left);
+                            rect.top = rect.top.max(parent.top);
+                            rect.right = rect.right.min(parent.right);
+                            rect.bottom = rect.bottom.min(parent.bottom);
+                            if rect.right < rect.left {
+                                rect.right = rect.left;
+                            }
+                            if rect.bottom < rect.top {
+                                rect.bottom = rect.top;
+                            }
+                            scissor_stack.push(rect);
+                            self.context.RSSetScissorRects(Some(&[rect]));
+                        }
+                        CMD_CLIP_POP => {
+                            if scissor_stack.len() > 1 {
+                                scissor_stack.pop();
+                            }
+                            let rect = *scissor_stack.last().unwrap();
+                            self.context.RSSetScissorRects(Some(&[rect]));
+                        }
+                        _ => {
+                            // Bitmap and filtered-layer commands are not used
+                            // by the typed Flex skins yet.
+                        }
                     }
-                    // Flex currently emits solid fills only; clip/gradient
-                    // commands are ignored gracefully by the native path.
                 }
             }
 
@@ -489,4 +721,90 @@ fn create_buffer<T>(
             .map_err(|e| format!("CreateBuffer: {e}"))?;
     }
     out.ok_or_else(|| "no buffer".to_string())
+}
+
+fn create_mutable_buffer<T>(
+    device: &ID3D11Device,
+    data: &[T],
+    byte_width: usize,
+    bind_flags: D3D11_BIND_FLAG,
+) -> Result<ID3D11Buffer, String> {
+    let desc = D3D11_BUFFER_DESC {
+        ByteWidth: byte_width.max(16) as u32,
+        Usage: D3D11_USAGE_DEFAULT,
+        BindFlags: bind_flags.0 as u32,
+        CPUAccessFlags: 0,
+        MiscFlags: 0,
+        StructureByteStride: 0,
+    };
+    let init = D3D11_SUBRESOURCE_DATA {
+        pSysMem: data.as_ptr() as *const c_void,
+        SysMemPitch: 0,
+        SysMemSlicePitch: 0,
+    };
+    let mut out: Option<ID3D11Buffer> = None;
+    unsafe {
+        device
+            .CreateBuffer(&desc, Some(&init), Some(&mut out))
+            .map_err(|e| format!("CreateBuffer: {e}"))?;
+    }
+    out.ok_or_else(|| "no mutable buffer".to_string())
+}
+
+fn make_ramp_texture(
+    device: &ID3D11Device,
+    ramps: &[u8],
+    count: usize,
+) -> Result<(ID3D11Texture2D, ID3D11ShaderResourceView), String> {
+    let count = count.max(1);
+    let mut data = ramps.to_vec();
+    data.resize(count * RAMP_BYTES, 0);
+    let desc = D3D11_TEXTURE2D_DESC {
+        Width: 257,
+        Height: count as u32,
+        MipLevels: 1,
+        ArraySize: 1,
+        Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        Usage: D3D11_USAGE_DEFAULT,
+        BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+        CPUAccessFlags: 0,
+        MiscFlags: 0,
+    };
+    let init = D3D11_SUBRESOURCE_DATA {
+        pSysMem: data.as_ptr() as *const c_void,
+        SysMemPitch: (257 * 4) as u32,
+        SysMemSlicePitch: 0,
+    };
+    let mut tex: Option<ID3D11Texture2D> = None;
+    unsafe {
+        device
+            .CreateTexture2D(&desc, Some(&init), Some(&mut tex))
+            .map_err(|e| format!("CreateTexture2D(ramp): {e}"))?;
+    }
+    let tex = tex.ok_or_else(|| "no ramp texture".to_string())?;
+    let mut view: Option<ID3D11ShaderResourceView> = None;
+    unsafe {
+        device
+            .CreateShaderResourceView(&tex, None, Some(&mut view))
+            .map_err(|e| format!("CreateShaderResourceView(ramp): {e}"))?;
+    }
+    let view = view.ok_or_else(|| "no ramp shader resource view".to_string())?;
+    Ok((tex, view))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gradient_constants_match_d3d11_cbuffer_alignment() {
+        assert_eq!(std::mem::size_of::<GradientConstants>(), 64);
+        assert_eq!(std::mem::size_of::<GradientConstants>() % 16, 0);
+    }
+
+    #[test]
+    fn gradient_pixel_shader_compiles() {
+        compile_shader(PS_SRC, b"ps_main\0", b"ps_4_0\0").unwrap();
+    }
 }

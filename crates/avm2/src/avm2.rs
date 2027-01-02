@@ -23,6 +23,7 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::fmt;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::abc;
 use crate::avm2_amf::{decode_amf0, decode_amf3, encode_amf0, encode_amf3, AmfValue};

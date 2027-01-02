@@ -1,5 +1,6 @@
 [workspace]
-members = [".", "crates/render", "crates/avm2", "crates/avm1", "crates/player", "crates/flex", "crates/flex-hello", "crates/flex-demos", "crates/scratch"]
+members = [".", "crates/render", "crates/avm2", "crates/avm1", "crates/player", "crates/flex", "crates/flex-hello", "crates/flex-demos", "crates/flex-designer", "crates/rust-mxmlc",
+    "crates/scratch"]
 resolver = "2"
 
 [package]

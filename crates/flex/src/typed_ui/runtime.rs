@@ -147,6 +147,14 @@ where
         self.dirty_rect
     }
 
+    /// 切换 CPU 后端的抗锯齿质量（供宿主在拖动期间临时关闭以提升帧率）。
+    /// 只影响 CPU 软件光栅；GPU 场景生成不走该开关。下一次重绘生效。
+    pub fn set_cpu_antialias(&mut self, antialias: bool) {
+        if self.cpu.antialias() != antialias {
+            self.cpu.set_antialias(antialias);
+        }
+    }
+
     pub fn frame_id(&self) -> u64 {
         self.frame_id
     }
@@ -162,7 +170,13 @@ where
         let width = width.max(1);
         let height = height.max(1);
         let scale = scale.max(1);
-        if width == self.width && height == self.height && scale == self.scale && !self.cpu.rgba().is_empty() {
+        if width == self.width && height == self.height && scale == self.scale {
+            // Layout queries happen on every native mouse event. A GPU-only
+            // host may not have a CPU framebuffer, but that must not turn an
+            // unchanged resize into another full repaint.
+            if self.backend.includes_cpu() && !self.cpu.is_initialized() {
+                self.repaint();
+            }
             return;
         }
         self.width = width;
@@ -241,7 +255,12 @@ where
 
     /// 指针按下；命中 `on_drag_at` 控件时开始拖动并重绘。
     pub fn pointer_down(&mut self, x: f32, y: f32) -> bool {
-        let changed = self.program.pointer_down(x, y);
+        self.pointer_down_with_modifiers(x, y, false, false)
+    }
+
+    /// 带 Shift/Ctrl 修饰键的指针按下（供地图框选/多选等控件使用）。
+    pub fn pointer_down_with_modifiers(&mut self, x: f32, y: f32, shift: bool, ctrl: bool) -> bool {
+        let changed = self.program.pointer_down_with_modifiers(x, y, shift, ctrl);
         if changed {
             self.repaint_pending();
         }
@@ -250,7 +269,12 @@ where
 
     /// 指针移动；正在拖动时更新控件值并重绘。
     pub fn pointer_move(&mut self, x: f32, y: f32) -> bool {
-        let changed = self.program.pointer_move(x, y);
+        self.pointer_move_with_modifiers(x, y, false, false)
+    }
+
+    /// 带 Shift/Ctrl 修饰键的指针移动入口。
+    pub fn pointer_move_with_modifiers(&mut self, x: f32, y: f32, shift: bool, ctrl: bool) -> bool {
+        let changed = self.program.pointer_move_with_modifiers(x, y, shift, ctrl);
         if changed {
             self.repaint_pending();
         }
@@ -455,6 +479,24 @@ mod tests {
         app.send(Msg::Inc);
         assert_eq!(app.rgba(), rgba.as_slice(), "GPU-only update changed CPU buffer");
         assert_ne!(app.gpu().scene_id, scene);
+    }
+
+    #[test]
+    fn unchanged_resize_does_not_repaint_gpu_host() {
+        let mut app = Runtime::new(
+            200,
+            100,
+            Color::from_rgb(245, 247, 250),
+            State::default(),
+            update,
+            view,
+        );
+        app.set_backend(RenderBackend::Gpu);
+        // Changing scale clears the inactive CPU buffer in GPU-only mode.
+        app.resize(200, 100, 2);
+        let frame = app.frame_id();
+        app.resize(200, 100, 2);
+        assert_eq!(app.frame_id(), frame, "layout query triggered a full repaint");
     }
 
     #[test]

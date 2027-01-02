@@ -1,0 +1,96 @@
+{
+  "name": "rustflash-flexui",
+  "displayName": "RustFlash FlexUI Designer",
+  "description": "Visual editor for FlexUI/MXML files powered by the RustFlash FlexUI designer and WebAssembly renderer.",
+  "version": "0.1.0",
+  "publisher": "rustflash",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Visualization",
+    "Other"
+  ],
+  "keywords": [
+    "mxml",
+    "flex",
+    "flexlib",
+    "mx",
+    "ui designer",
+    "rustflash"
+  ],
+  "main": "./src/extension.js",
+  "activationEvents": [
+    "*",
+    "onCustomEditor:rustflash.flexui.designer",
+    "onCommand:rustflash.openVisualDesigner",
+    "onCommand:rustflash.openMxmlAsText"
+  ],
+  "contributes": {
+    "customEditors": [
+      {
+        "viewType": "rustflash.flexui.designer",
+        "displayName": "RustFlash FlexUI Designer",
+        "selector": [
+          {
+            "filenamePattern": "**/*.mxml"
+          }
+        ],
+        "priority": "default"
+      }
+    ],
+    "commands": [
+      {
+        "command": "rustflash.openVisualDesigner",
+        "title": "Open in FlexUI Visual Designer",
+        "category": "RustFlash"
+      },
+      {
+        "command": "rustflash.openMxmlAsText",
+        "title": "Open MXML as Text",
+        "category": "RustFlash"
+      }
+    ],
+    "menus": {
+      "explorer/context": [
+        {
+          "command": "rustflash.openVisualDesigner",
+          "when": "resourceExtname == .mxml",
+          "group": "navigation@1"
+        },
+        {
+          "command": "rustflash.openMxmlAsText",
+          "when": "resourceExtname == .mxml",
+          "group": "navigation@2"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "rustflash.openVisualDesigner",
+          "when": "resourceExtname == .mxml",
+          "group": "navigation"
+        },
+        {
+          "command": "rustflash.openMxmlAsText",
+          "when": "resourceExtname == .mxml",
+          "group": "navigation"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "rustflash.openVisualDesigner",
+          "when": "resourceExtname == .mxml"
+        },
+        {
+          "command": "rustflash.openMxmlAsText",
+          "when": "resourceExtname == .mxml"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "sync-media": "node scripts/build-media.mjs",
+    "test": "node --test test/*.test.js"
+  }
+}

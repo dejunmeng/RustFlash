@@ -145,6 +145,15 @@ macro_rules! flex_wasm_app {
             }
         }
 
+        /// 切换 CPU 后端的抗锯齿质量：1=抗锯齿（默认），0=快速无 AA。
+        /// 宿主在指针拖动期间设为 0、抬起后恢复 1，可显著降低软件光栅成本。
+        #[no_mangle]
+        pub extern "C" fn rf_flex_set_antialias(enabled: i32) {
+            if let ::std::option::Option::Some(app) = __rf_app_slot().as_mut() {
+                app.set_cpu_antialias(enabled != 0);
+            }
+        }
+
         #[no_mangle]
         pub extern "C" fn rf_flex_frame_id() -> u64 {
             match __rf_app_slot().as_ref() {
@@ -234,11 +243,33 @@ macro_rules! flex_wasm_app {
             }
         }
 
+        /// 带 Shift/Ctrl 修饰键的指针按下入口。
+        #[no_mangle]
+        pub extern "C" fn rf_flex_pointer_down_mod(x: f32, y: f32, shift: i32, ctrl: i32) -> i32 {
+            match __rf_app_slot().as_mut() {
+                ::std::option::Option::Some(app) => {
+                    app.pointer_down_with_modifiers(x, y, shift != 0, ctrl != 0) as i32
+                }
+                ::std::option::Option::None => 0,
+            }
+        }
+
         /// 指针移动（拖动或悬停状态返回是否更新）。
         #[no_mangle]
         pub extern "C" fn rf_flex_pointer_move(x: f32, y: f32) -> i32 {
             match __rf_app_slot().as_mut() {
                 ::std::option::Option::Some(app) => app.pointer_move(x, y) as i32,
+                ::std::option::Option::None => 0,
+            }
+        }
+
+        /// 带 Shift/Ctrl 修饰键的指针移动入口。
+        #[no_mangle]
+        pub extern "C" fn rf_flex_pointer_move_mod(x: f32, y: f32, shift: i32, ctrl: i32) -> i32 {
+            match __rf_app_slot().as_mut() {
+                ::std::option::Option::Some(app) => {
+                    app.pointer_move_with_modifiers(x, y, shift != 0, ctrl != 0) as i32
+                }
                 ::std::option::Option::None => 0,
             }
         }

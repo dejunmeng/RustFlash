@@ -1,0 +1,2926 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RustFlash FlexUI Designer</title>
+<style>
+  :root {
+    --bg: #d5dae2;
+    --panel: #f6f7f9;
+    --panel-alt: #eef1f5;
+    --border: #b9c0ca;
+    --border-soft: #d5dae1;
+    --text: #1f2933;
+    --muted: #5b6470;
+    --accent: #1268b3;
+    --accent-bright: #1a73e8;
+    --accent-soft: #e8f1fd;
+    --danger: #b91c1c;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    overflow: hidden;
+    font-family: "Segoe UI", Tahoma, Arial, sans-serif;
+    font-size: 12px;
+    color: var(--text);
+    background: var(--bg);
+  }
+  #app { height: 100vh; display: flex; flex-direction: column; min-height: 0; }
+
+  /* ---------- Top toolbar ---------- */
+  .topbar {
+    height: 54px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 0 14px;
+    background: linear-gradient(#fdfdfd, #edf0f4);
+    border-bottom: 1px solid var(--border);
+    box-shadow: 0 1px 2px rgba(0,0,0,.06);
+    user-select: none;
+  }
+  .brand { display: flex; align-items: center; gap: 9px; min-width: 172px; }
+  .brand-mark {
+    width: 30px; height: 30px; border-radius: 5px;
+    background: linear-gradient(145deg, #1c7bc9, #0d4e86);
+    color: #fff; font-weight: 700; font-size: 12px;
+    display: flex; align-items: center; justify-content: center;
+    letter-spacing: .05em;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.35), 0 1px 2px rgba(0,0,0,.28);
+  }
+  .brand-title { font-size: 14px; font-weight: 700; line-height: 16px; color: #17212b; }
+  .brand-sub { font-size: 10px; color: #6b7480; line-height: 13px; margin-top: 1px; }
+  .toolbar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .toolbar .sep { width: 1px; height: 22px; background: #c5cbd4; margin: 0 4px; }
+  button.tb-btn {
+    font: inherit; font-size: 12px; color: #202a35;
+    background: #f9fafb;
+    border: 1px solid #b6bec9;
+    border-radius: 3px;
+    padding: 5px 11px;
+    cursor: pointer;
+    box-shadow: 0 1px 0 rgba(255,255,255,.8) inset;
+    white-space: nowrap;
+  }
+  button.tb-btn:hover:not(:disabled) { background: #e9f2fd; border-color: #82afe6; }
+  button.tb-btn:active:not(:disabled) { background: #d8e8fb; transform: translateY(1px); }
+  button.tb-btn:disabled { opacity: .42; cursor: default; }
+  button.tb-btn.primary {
+    background: linear-gradient(#2a82d0, #1268b3);
+    border-color: #0c4f8c;
+    color: #fff;
+    font-weight: 600;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.25);
+  }
+  button.tb-btn.primary:hover:not(:disabled) { background: linear-gradient(#348edc, #156fbe); border-color: #0b4a83; }
+  .top-status { margin-left: auto; display: flex; align-items: center; gap: 6px; font-size: 11px; color: #4a5562; white-space: nowrap; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #b6bec9; box-shadow: inset 0 0 0 1px rgba(0,0,0,.15); }
+  .dot.ready { background: #21a366; }
+  .dot.error { background: #d13438; }
+
+  /* ---------- Workspace ---------- */
+  .workspace { flex: 1; min-height: 0; display: flex; }
+  .left-panel {
+    width: 282px; flex-shrink: 0; min-height: 0;
+    display: flex; flex-direction: column;
+    background: var(--panel); border-right: 1px solid var(--border);
+  }
+  /* ---------- Project / SQLite file explorer ---------- */
+  .project-section {
+    flex: 0 0 31%; min-height: 190px; max-height: 320px;
+    display: flex; flex-direction: column;
+    background: #f3f5f8; border-bottom: 1px solid var(--border);
+  }
+  body.vscode-mode .project-section { display: none; }
+  .project-bar { display: flex; align-items: center; gap: 4px; padding: 6px 6px 4px; flex-shrink: 0; }
+  .project-bar select {
+    flex: 1; min-width: 0; height: 24px; padding: 2px 5px;
+    font: inherit; font-size: 11px; color: var(--text);
+    background: #fff; border: 1px solid #b9c0ca; border-radius: 3px; outline: none;
+  }
+  .project-bar select:focus { border-color: #2e7bd6; box-shadow: 0 0 0 1px rgba(46,123,214,.22); }
+  .icon-btn {
+    width: 24px; height: 24px; flex-shrink: 0; padding: 0;
+    display: inline-flex; align-items: center; justify-content: center;
+    font: inherit; font-size: 13px; line-height: 1; color: #39424e;
+    background: #f9fafb; border: 1px solid #b6bec9; border-radius: 3px; cursor: pointer;
+  }
+  .icon-btn:hover:not(:disabled) { background: #e9f2fd; border-color: #82afe6; }
+  .icon-btn.danger:hover:not(:disabled) { background: #fde8e8; border-color: #e09a9a; color: #a11717; }
+  .icon-btn:disabled { opacity: .4; cursor: default; }
+  .file-bar { display: flex; gap: 4px; padding: 0 6px 4px; flex-shrink: 0; }
+  .mini-btn {
+    flex: 1; height: 23px; padding: 0 5px;
+    font: inherit; font-size: 11px; color: #25303c;
+    background: #f9fafb; border: 1px solid #b6bec9; border-radius: 3px; cursor: pointer;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .mini-btn:hover:not(:disabled) { background: #e9f2fd; border-color: #82afe6; }
+  .mini-btn.danger:hover:not(:disabled) { background: #fde8e8; border-color: #e09a9a; color: #a11717; }
+  .mini-btn:disabled { opacity: .42; cursor: default; }
+  .project-status {
+    padding: 2px 8px 4px; flex-shrink: 0;
+    font-size: 10px; color: #5f6b78;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .project-status.error { color: var(--danger); }
+  .file-tree { flex: 1; min-height: 0; overflow: auto; padding: 2px 0 6px; }
+  .file-dir-row, .file-row {
+    display: flex; align-items: center; gap: 5px;
+    height: 22px; padding-right: 7px; cursor: pointer; user-select: none;
+    white-space: nowrap; overflow: hidden; font-size: 11px;
+  }
+  .file-dir-row { color: #3d4854; font-weight: 600; }
+  .file-dir-row:hover, .file-row:hover { background: var(--accent-soft); }
+  .file-caret { width: 10px; flex-shrink: 0; text-align: center; color: #687483; font-size: 10px; }
+  .file-dir-name, .file-name { overflow: hidden; text-overflow: ellipsis; }
+  .file-row { color: #1f2933; }
+  .file-row.active { background: #d9e8ff; box-shadow: inset 2px 0 0 #2e7bd6; font-weight: 600; }
+  .file-badge {
+    width: 16px; height: 15px; flex-shrink: 0; border-radius: 2px;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: #0f7a68; color: #fff; font-size: 8px; font-weight: 700;
+  }
+  .file-row.active .file-badge { background: #1268b3; }
+  .file-dirty-dot { width: 6px; height: 6px; margin-left: auto; border-radius: 50%; background: #d97706; flex-shrink: 0; }
+  .file-tree-empty { padding: 12px 10px; color: #7a8490; font-size: 11px; line-height: 1.5; }
+  .toolbox-section {
+    flex: 1; min-height: 120px; display: flex; flex-direction: column;
+  }
+  .right-panel {
+    width: 304px; flex-shrink: 0; min-height: 0;
+    display: flex; flex-direction: column;
+    background: var(--panel); border-left: 1px solid var(--border);
+  }
+  .center-panel { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
+  .panel-title {
+    height: 30px; flex-shrink: 0;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 10px;
+    background: linear-gradient(#e9ecf1, #dfe3e9);
+    border-bottom: 1px solid var(--border);
+    font-size: 11px; font-weight: 700; letter-spacing: .045em; text-transform: uppercase;
+    color: #374151;
+    user-select: none;
+  }
+  .panel-count { font-weight: 500; font-size: 10px; letter-spacing: 0; text-transform: none; color: #6b7480; }
+
+  /* ---------- Toolbox ---------- */
+  .toolbox-filter { padding: 6px 8px; background: #eef0f4; border-bottom: 1px solid var(--border-soft); flex-shrink: 0; }
+  .toolbox-filter input {
+    width: 100%; padding: 4px 7px; font: inherit; font-size: 12px;
+    border: 1px solid #b9c0ca; border-radius: 3px; background: #fff; color: var(--text);
+    outline: none;
+  }
+  .toolbox-filter input:focus { border-color: #2e7bd6; box-shadow: 0 0 0 2px rgba(46,123,214,.16); }
+  .toolbox { flex: 1; min-height: 0; overflow: auto; padding: 2px 0 8px; }
+  .tool-group-header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 4px 10px; margin-top: 4px;
+    background: #eef1f5; border-top: 1px solid #e1e5ea; border-bottom: 1px solid #e1e5ea;
+    font-size: 10px; font-weight: 700; color: #56606c; letter-spacing: .04em; text-transform: uppercase;
+    user-select: none; cursor: pointer;
+  }
+  .tool-group-header:hover { background: #e4e9f0; }
+  .tool-group-header:focus-visible { outline: 2px solid #2e7bd6; outline-offset: -2px; }
+  .tool-group-header .group-title { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
+  .group-caret { width: 10px; display: inline-block; text-align: center; font-size: 10px; color: #6b7480; letter-spacing: 0; }
+  .tool-group-header .group-count { font-weight: 500; color: #7a8490; }
+  .tool-group.hidden { display: none; }
+  .tool-group.collapsed .tool-item { display: none; }
+  .tool-item {
+    display: flex; align-items: center; gap: 8px;
+    margin: 2px 6px; padding: 4px 7px;
+    border: 1px solid transparent; border-radius: 4px;
+    cursor: grab; user-select: none; touch-action: none;
+    width: calc(100% - 12px);
+  }
+  .tool-item:hover { background: var(--accent-soft); border-color: #a8c7ef; }
+  .tool-item.armed { background: #dcebff; border-color: #2e7bd6; box-shadow: inset 2px 0 0 #2e7bd6; }
+  .tool-item.dragging { opacity: .55; }
+  .tool-badge {
+    width: 24px; height: 20px; flex-shrink: 0; border-radius: 3px;
+    display: flex; align-items: center; justify-content: center;
+    color: #fff; font-size: 9px; font-weight: 700; letter-spacing: .02em;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.25);
+  }
+  .tool-badge.flexlib, .prop-object-badge.flexlib { background: #0f7a68; }
+  .tool-badge.mx, .prop-object-badge.mx { background: #5b6472; }
+  .tool-badge.doc, .prop-object-badge.doc { background: #6b4fa0; }
+  .tool-text { min-width: 0; display: flex; flex-direction: column; }
+  .tool-name { font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tool-desc { font-size: 10px; color: #6b7480; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
+  .toolbox-empty { padding: 14px 12px; color: #7a8490; font-size: 11px; }
+
+  .outline-section {
+    flex: 0 0 180px; min-height: 110px; max-height: none;
+    display: flex; flex-direction: column;
+    border-top: 1px solid var(--border); background: #f3f5f8;
+  }
+  .outline-splitter {
+    height: 8px; flex: 0 0 8px; cursor: row-resize; touch-action: none;
+    position: relative; user-select: none;
+    background: #e3e7ec; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border);
+  }
+  .outline-splitter::after {
+    content: ''; position: absolute; left: 50%; top: 3px; width: 38px; height: 2px;
+    transform: translateX(-50%); border-radius: 2px; background: #aab4c0;
+  }
+  .outline-splitter:hover, .outline-splitter.dragging { background: #d5e5f7; }
+  .outline-splitter:focus-visible { outline: 2px solid #2e7bd6; outline-offset: -2px; }
+  .outline-list { flex: 1; min-height: 0; overflow: auto; padding: 3px 0; }
+  .outline-item {
+    display: flex; align-items: center; gap: 6px;
+    padding: 3px 8px 3px 9px; margin: 1px 4px;
+    border-left: 2px solid transparent; border-radius: 2px;
+    cursor: pointer; white-space: nowrap; overflow: hidden; user-select: none;
+  }
+  .outline-item:hover { background: var(--accent-soft); }
+  .outline-item.selected { background: #d9e8ff; border-left-color: #2e7bd6; }
+  .outline-item .outline-label { font-size: 11px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+  .outline-item .outline-id { font-family: Consolas, monospace; font-size: 10px; color: #6b7480; overflow: hidden; text-overflow: ellipsis; }
+  .outline-item .outline-hidden { color: #9aa3ad; font-size: 10px; margin-left: auto; }
+  .outline-empty { padding: 12px 10px; color: #7a8490; font-size: 11px; }
+
+  /* ---------- Center tabs ---------- */
+  .tabs {
+    height: 33px; flex-shrink: 0;
+    display: flex; align-items: flex-end; gap: 2px;
+    padding: 0 8px;
+    background: linear-gradient(#e9ecf1, #dfe3e9);
+    border-bottom: 1px solid var(--border);
+    user-select: none;
+  }
+  .tab {
+    height: 28px; padding: 0 14px 1px;
+    display: flex; align-items: center; gap: 6px;
+    font: inherit; font-size: 12px; color: #4b5563;
+    background: transparent; border: 1px solid transparent; border-bottom: none;
+    border-radius: 3px 3px 0 0; cursor: pointer;
+    position: relative; top: 1px;
+  }
+  .tab:hover { color: #111827; }
+  .tab.active { background: #fff; border-color: var(--border); color: #111827; font-weight: 600; margin-bottom: -1px; padding-bottom: 2px; }
+  .tab-icon { font-family: Consolas, monospace; font-size: 11px; opacity: .75; }
+  .tab-spacer { flex: 1; }
+  .tab-info { font-size: 11px; color: #5b6470; padding: 0 6px 6px; white-space: nowrap; }
+  .tab-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .tab-panel.hidden { display: none !important; }
+
+  .designer-hint {
+    height: 26px; flex-shrink: 0;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 0 12px;
+    background: #f3f5f8; border-bottom: 1px solid #c6ccd5;
+    font-size: 11px; color: #4b5563;
+    white-space: nowrap; overflow: hidden;
+  }
+  .designer-hint > span:first-child { overflow: hidden; text-overflow: ellipsis; }
+  #designerHintRight { flex-shrink: 0; color: #374151; font-weight: 600; }
+  .design-viewport {
+    flex: 1; min-height: 0; overflow: auto;
+    background:
+      radial-gradient(#c3cad4 0.7px, transparent 0.7px) 0 0 / 12px 12px,
+      var(--bg);
+  }
+  .design-pad {
+    display: flex; justify-content: center; align-items: flex-start;
+    min-width: min-content; min-height: 100%;
+    padding: 26px 30px 42px;
+  }
+  .stage-wrap { display: inline-flex; flex-direction: column; align-items: center; gap: 7px; }
+  .stage-surface {
+    position: relative; line-height: 0; background: #fff;
+    box-shadow: 0 0 0 1px #8d98a6, 0 3px 12px rgba(0,0,0,.22);
+  }
+  .stage-wrap.drop-target .stage-surface {
+    box-shadow: 0 0 0 2px var(--accent-bright), 0 0 0 6px rgba(26,115,232,.22), 0 6px 18px rgba(0,0,0,.25);
+  }
+  #stageCanvas { display: block; image-rendering: pixelated; user-select: none; }
+  #overlayCanvas {
+    position: absolute; left: 0; top: 0; display: block;
+    image-rendering: pixelated; touch-action: none; outline: none; cursor: default;
+  }
+  .stage-caption {
+    font-size: 11px; color: #39424e;
+    background: rgba(255,255,255,.76); border: 1px solid rgba(0,0,0,.08);
+    border-radius: 3px; padding: 2px 9px; line-height: 16px;
+    user-select: none;
+  }
+  .stage-caption .armed { color: #0c5ca8; font-weight: 600; }
+
+  /* ---------- MXML tab ---------- */
+  .mxml-toolbar {
+    height: 38px; flex-shrink: 0;
+    display: flex; align-items: center; gap: 8px;
+    padding: 0 10px;
+    background: #f3f5f8; border-bottom: 1px solid #c6ccd5;
+  }
+  .mxml-filename { margin-left: auto; font-family: Consolas, monospace; font-size: 11px; color: #6b7480; }
+  .badge-modified {
+    color: #92400e; background: #fef3c7; border: 1px solid #f0cf80;
+    padding: 1px 7px; border-radius: 3px; font-size: 10px; font-weight: 600;
+  }
+  .badge-modified.hidden { display: none; }
+  .mxml-error {
+    margin: 8px 10px 0; padding: 7px 10px;
+    background: #fee2e2; border: 1px solid #f0a8a8; border-radius: 3px;
+    color: #8b1a1a; font-family: Consolas, monospace; font-size: 11px; line-height: 1.45;
+    white-space: pre-wrap;
+  }
+  .mxml-error.hidden { display: none; }
+  #mxmlEditor {
+    flex: 1; min-height: 0; margin: 10px; padding: 10px 12px;
+    border: 1px solid #b9c0ca; border-radius: 3px;
+    background: #fbfcfd; color: #1f2937;
+    font-family: Consolas, "Courier New", monospace; font-size: 12px; line-height: 1.5;
+    tab-size: 4; resize: none; outline: none; white-space: pre; overflow: auto;
+    box-shadow: inset 0 1px 2px rgba(0,0,0,.06);
+  }
+  #mxmlEditor:focus { border-color: #2e7bd6; box-shadow: 0 0 0 2px rgba(46,123,214,.16); }
+  .mxml-hint { padding: 0 12px 9px; flex-shrink: 0; font-size: 11px; color: #6b7480; }
+  #rustCode {
+    flex: 1; min-height: 0; margin: 10px; padding: 10px 12px;
+    border: 1px solid #b9c0ca; border-radius: 3px;
+    background: #fbfcfd; color: #1f2937;
+    font-family: Consolas, "Courier New", monospace; font-size: 12px; line-height: 1.5;
+    tab-size: 4; overflow: auto; white-space: pre; margin-top: 0;
+    box-shadow: inset 0 1px 2px rgba(0,0,0,.06);
+  }
+
+  /* ---------- Properties ---------- */
+  .prop-error {
+    margin: 8px; padding: 6px 8px;
+    background: #fee2e2; border: 1px solid #f0a8a8; border-radius: 3px;
+    color: #8b1a1a; font-size: 11px; line-height: 1.4; white-space: pre-wrap;
+  }
+  .prop-error.hidden { display: none; }
+  .property-body { flex: 1; min-height: 0; overflow: auto; padding-bottom: 18px; }
+  .prop-object-header {
+    display: flex; align-items: center; gap: 8px;
+    padding: 9px 10px;
+    background: #eef1f5; border-bottom: 1px solid var(--border-soft);
+  }
+  .prop-object-badge {
+    width: 26px; height: 22px; flex-shrink: 0; border-radius: 3px;
+    display: flex; align-items: center; justify-content: center;
+    color: #fff; font-size: 9px; font-weight: 700;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.25);
+  }
+  .prop-object-text { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+  .prop-object-name { font-size: 12px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .prop-object-class { font-family: Consolas, monospace; font-size: 10px; color: #64707d; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .prop-section-title {
+    padding: 5px 10px 4px; margin-top: 2px;
+    background: #f0f2f5; border-top: 1px solid #e1e5ea; border-bottom: 1px solid #e1e5ea;
+    font-size: 10px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: #5b6470;
+    user-select: none;
+  }
+  .prop-grid { display: grid; grid-template-columns: 100px minmax(0, 1fr); border-top: 1px solid var(--border-soft); }
+  .prop-row-label {
+    padding: 5px 8px;
+    background: #f0f2f5; border-right: 1px solid var(--border-soft); border-bottom: 1px solid var(--border-soft);
+    font-size: 11px; color: #3b4450;
+    display: flex; align-items: center;
+    overflow-wrap: anywhere; user-select: none;
+  }
+  .prop-row-value {
+    padding: 3px 6px; border-bottom: 1px solid var(--border-soft);
+    display: flex; align-items: center; gap: 4px; min-width: 0;
+    background: #fbfcfd;
+  }
+  .prop-input {
+    width: 100%; min-width: 0;
+    padding: 3px 4px; border: 1px solid transparent; border-radius: 2px;
+    background: transparent; color: #111827;
+    font: inherit; font-size: 12px; outline: none;
+  }
+  .prop-input:hover { background: #fff; border-color: #c7ced8; }
+  .prop-input:focus { background: #fff; border-color: #2e7bd6; box-shadow: 0 0 0 1px rgba(46,123,214,.22); }
+  textarea.prop-input {
+    resize: vertical; min-height: 70px; padding: 4px 5px;
+    font-family: Consolas, monospace; font-size: 11px; line-height: 1.45; white-space: pre;
+  }
+  .prop-check { width: 14px; height: 14px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+  .prop-readonly { font-family: Consolas, monospace; font-size: 10px; color: #5b6470; overflow-wrap: anywhere; }
+  .color-cell { display: flex; align-items: center; gap: 5px; width: 100%; min-width: 0; }
+  .color-cell input[type=color] {
+    width: 27px; height: 22px; padding: 0; flex-shrink: 0;
+    border: 1px solid #b9c0ca; border-radius: 3px; background: #fff; cursor: pointer;
+  }
+  .color-cell input[type=text] { flex: 1; min-width: 0; font-family: Consolas, monospace; font-size: 11px; }
+  .prop-hint { padding: 10px; color: #6b7480; font-size: 11px; line-height: 1.55; }
+  .prop-hint b { color: #39424e; }
+
+  /* ---------- Status bar ---------- */
+  .statusbar {
+    height: 26px; flex-shrink: 0;
+    display: flex; align-items: center; gap: 12px;
+    padding: 0 10px;
+    background: linear-gradient(#f1f3f6, #e5e8ed);
+    border-top: 1px solid var(--border);
+    font-size: 11px; color: #374151;
+    user-select: none;
+  }
+  .status-message { flex: 0 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .status-error { color: var(--danger); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 44%; }
+  .status-error:empty { display: none; }
+  .status-right { margin-left: auto; flex-shrink: 0; color: #6b7480; white-space: nowrap; }
+
+  /* ---------- Drag ghost ---------- */
+  .tool-drag-ghost {
+    position: fixed; left: 0; top: 0; z-index: 1000;
+    display: flex; align-items: center; gap: 6px;
+    padding: 4px 10px 4px 5px;
+    background: #fff; border: 1px solid #2e7bd6; border-radius: 4px;
+    box-shadow: 0 5px 16px rgba(0,0,0,.26);
+    font-size: 12px; color: #111827; font-weight: 600;
+    pointer-events: none; opacity: .96;
+    transform: translate(10px, 10px);
+  }
+  .tool-drag-ghost.hidden { display: none; }
+
+  /* ---------- Modal dialog ---------- */
+  .modal-overlay {
+    position: fixed; inset: 0; z-index: 2000;
+    display: flex; align-items: center; justify-content: center;
+    background: rgba(15, 23, 42, .38);
+  }
+  .modal-overlay.hidden { display: none; }
+  .modal {
+    width: 420px; max-width: calc(100vw - 32px);
+    background: #f7f8fa; border: 1px solid #8d98a6; border-radius: 5px;
+    box-shadow: 0 12px 32px rgba(0,0,0,.28);
+    overflow: hidden;
+  }
+  .modal-title {
+    padding: 10px 14px; font-size: 13px; font-weight: 700; color: #1f2933;
+    background: linear-gradient(#fefefe, #e8ecf1);
+    border-bottom: 1px solid var(--border);
+  }
+  .modal-body { padding: 12px 14px 4px; }
+  .modal-field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
+  .modal-field label { font-size: 11px; font-weight: 600; color: #3b4450; }
+  .modal-field input {
+    width: 100%; padding: 6px 7px; font: inherit; font-size: 12px;
+    color: #111827; background: #fff; border: 1px solid #b9c0ca; border-radius: 3px; outline: none;
+  }
+  .modal-field input:focus { border-color: #2e7bd6; box-shadow: 0 0 0 2px rgba(46,123,214,.18); }
+  .modal-hint { font-size: 11px; color: #6b7480; line-height: 1.45; margin: 2px 0 6px; }
+  .modal-error {
+    margin: 0 14px 8px; padding: 6px 8px;
+    background: #fee2e2; border: 1px solid #f0a8a8; border-radius: 3px;
+    color: #8b1a1a; font-size: 11px; line-height: 1.4; white-space: pre-wrap;
+  }
+  .modal-error.hidden { display: none; }
+  .modal-actions {
+    display: flex; justify-content: flex-end; gap: 7px;
+    padding: 10px 14px 12px; border-top: 1px solid var(--border-soft);
+    background: #eef1f5;
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">RF</div>
+      <div>
+        <div class="brand-title">FlexUI Designer</div>
+        <div class="brand-sub">flexlib + MX · RustFlash</div>
+      </div>
+    </div>
+    <div class="toolbar">
+      <button class="tb-btn" id="btnNewDemo" title="Load the demo form">New Demo</button>
+      <button class="tb-btn" id="btnNewEmpty" title="Clear the form">New Empty</button>
+      <button class="tb-btn primary" id="btnSave" title="Save current MXML file (Ctrl+S)" disabled>Save</button>
+      <span class="sep"></span>
+      <button class="tb-btn" id="btnUndo" title="Undo (Ctrl+Z)">Undo</button>
+      <button class="tb-btn" id="btnRedo" title="Redo (Ctrl+Y)">Redo</button>
+      <span class="sep"></span>
+      <button class="tb-btn" id="btnDuplicate" title="Duplicate selected component (Ctrl+D)">Duplicate</button>
+      <button class="tb-btn" id="btnDelete" title="Delete selected component (Delete)">Delete</button>
+    </div>
+    <div class="top-status">
+      <span class="dot" id="wasmDot"></span>
+      <span id="wasmBadge">Loading wasm…</span>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <aside class="left-panel">
+      <section class="project-section">
+        <div class="panel-title">Project <span class="panel-count" id="projectCount"></span></div>
+        <div class="project-bar">
+          <select id="projectSelect" aria-label="Current project"></select>
+          <button class="icon-btn" id="btnNewProject" title="New project">+</button>
+          <button class="icon-btn" id="btnRenameProject" title="Rename project" disabled>✎</button>
+          <button class="icon-btn danger" id="btnDeleteProject" title="Delete project" disabled>×</button>
+          <button class="icon-btn" id="btnExportProject" title="Export project as ZIP" disabled>⇩</button>
+        </div>
+        <div class="file-bar">
+          <button class="mini-btn" id="btnNewFile" title="Create a new MXML file" disabled>New MXML</button>
+          <button class="mini-btn" id="btnSaveFile" title="Save current file (Ctrl+S)" disabled>Save</button>
+          <button class="mini-btn danger" id="btnDeleteFile" title="Delete current MXML file" disabled>Delete</button>
+        </div>
+        <div class="project-status" id="projectStatus">Connecting…</div>
+        <div id="fileTree" class="file-tree"></div>
+      </section>
+      <section class="toolbox-section">
+        <div class="panel-title">Toolbox <span class="panel-count" id="toolboxCount"></span></div>
+        <div class="toolbox-filter">
+          <input id="toolboxFilter" placeholder="Filter components..." spellcheck="false" autocomplete="off">
+        </div>
+        <div id="toolbox" class="toolbox"></div>
+      </section>
+      <div id="outlineSplitter" class="outline-splitter" role="separator" aria-label="Resize Document Outline" aria-orientation="horizontal" aria-valuemin="110" title="Drag to resize Document Outline" tabindex="0"></div>
+      <div class="outline-section">
+        <div class="panel-title">Document Outline <span class="panel-count" id="outlineCount"></span></div>
+        <div id="outlineList" class="outline-list"></div>
+      </div>
+    </aside>
+
+    <section class="center-panel">
+      <div class="tabs" role="tablist">
+        <button class="tab active" id="tabDesigner" role="tab" aria-selected="true"><span class="tab-icon">▦</span> Designer</button>
+        <button class="tab" id="tabMxml" role="tab" aria-selected="false"><span class="tab-icon">&lt;/&gt;</span> MXML</button>
+        <button class="tab" id="tabRust" role="tab" aria-selected="false"><span class="tab-icon">{ }</span> Rust</button>
+        <div class="tab-spacer"></div>
+        <div class="tab-info" id="tabInfo">Canvas 800 × 600 · 1:1 pixels</div>
+      </div>
+
+      <div id="panelDesigner" class="tab-panel">
+        <div class="designer-hint">
+          <span>Drag components from Toolbox onto the canvas · Drag to move · Drag handles to resize · Arrow keys nudge (Shift = grid)</span>
+          <span id="designerHintRight"></span>
+        </div>
+        <div class="design-viewport" id="designViewport">
+          <div class="design-pad">
+            <div class="stage-wrap" id="stageWrap">
+              <div class="stage-surface">
+                <canvas id="stageCanvas" width="800" height="600"></canvas>
+                <canvas id="overlayCanvas" width="800" height="600" tabindex="0"></canvas>
+              </div>
+              <div class="stage-caption" id="stageCaption">800 × 600 px</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="panelMxml" class="tab-panel hidden">
+        <div class="mxml-toolbar">
+          <button class="tb-btn primary" id="btnApplyMxml">Apply MXML</button>
+          <button class="tb-btn" id="btnRevertMxml">Revert</button>
+          <span class="badge-modified hidden" id="mxmlDirtyBadge">Modified — not applied</span>
+          <span class="mxml-filename" id="mxmlFilename">Application.mxml</span>
+        </div>
+        <div class="mxml-error hidden" id="mxmlError"></div>
+        <textarea id="mxmlEditor" spellcheck="false" wrap="off"></textarea>
+        <div class="mxml-hint">Edit the generated MXML and click Apply MXML to update the design surface. Components are matched by tag and re-created from the text.</div>
+      </div>
+      <div id="panelRust" class="tab-panel hidden">
+        <div class="mxml-toolbar">
+          <button class="tb-btn primary" id="btnSyncCode">SyncCode</button>
+          <button class="tb-btn" id="btnCopyRust">Copy Rust</button>
+          <span class="mxml-filename" id="rustFilename">Application.rs</span>
+        </div>
+        <pre id="rustCode" spellcheck="false"></pre>
+        <div class="mxml-hint">SyncCode writes or downloads the same-named Rust file (for example, Application.mxml → Application.rs). Regenerate manually with: cargo run -p rust-mxmlc -- gen Application.mxml -o src/Application.rs</div>
+      </div>
+    </section>
+
+    <aside class="right-panel">
+      <div class="panel-title" id="propsTitle">Properties</div>
+      <div class="prop-error hidden" id="propError"></div>
+      <div class="property-body" id="propertyBody"></div>
+    </aside>
+  </main>
+
+  <footer class="statusbar">
+    <span class="status-message" id="statusMessage">Loading…</span>
+    <span class="status-error" id="statusError"></span>
+    <span class="status-right" id="statusRight"></span>
+  </footer>
+</div>
+
+<div id="toolDragGhost" class="tool-drag-ghost hidden"></div>
+
+<div id="modalOverlay" class="modal-overlay hidden">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal-title" id="modalTitle">Dialog</div>
+    <form id="modalForm" autocomplete="off">
+      <div class="modal-body" id="modalBody"></div>
+      <div class="modal-error hidden" id="modalError"></div>
+      <div class="modal-actions">
+        <button type="button" class="tb-btn" id="modalCancel">Cancel</button>
+        <button type="submit" class="tb-btn primary" id="modalOk">OK</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  var vscodeApi = null;
+  try {
+    if (typeof acquireVsCodeApi === 'function') vscodeApi = acquireVsCodeApi();
+  } catch (err) {
+    vscodeApi = null;
+  }
+  var isVsCode = !!vscodeApi;
+  var vsReady = false;
+  var vsFileName = '';
+  var vsUri = '';
+  var vsChangeTimer = null;
+  var vsLastSentText = null;
+  var vsSuppressSync = false;
+
+  var ex = null;
+  var memory = null;
+  var catalog = [];
+  var state = null;
+  var activeTab = 'designer';
+  var armedTag = null;
+  var mxmlDirty = false;
+  var mxmlApplyError = null;
+  var projects = [];
+  var currentProjectId = null;
+  var currentProject = null;
+  var projectFiles = [];
+  var currentFilePath = null;
+  var savedCanonical = null;
+  var fileDirty = false;
+  var fileBusy = false;
+  var apiOnline = false;
+  var projectError = '';
+  var projectNotice = '';
+  var projectNoticeTimer = null;
+  var modalSubmitHandler = null;
+  var collapsedToolGroups = {};
+  var folderCollapsed = {};
+  var lastSelectionKey = undefined;
+  var canvasPointerActive = false;
+  var toolDrag = null;
+  var outlineSplitterDrag = null;
+  var frameImageData = null;
+  var decoder = new TextDecoder('utf-8');
+  var encoder = new TextEncoder();
+
+  function $(id) { return document.getElementById(id); }
+  if (isVsCode) document.body.classList.add('vscode-mode');
+
+  var stageCanvas = $('stageCanvas');
+  var overlayCanvas = $('overlayCanvas');
+  var stageCtx = stageCanvas.getContext('2d');
+  var overlayCtx = overlayCanvas.getContext('2d');
+
+  // ------------------------------------------------------------------
+  // wasm helpers
+  // ------------------------------------------------------------------
+  function readOut(buildFn, lenFn) {
+    var ptr = buildFn() >>> 0;
+    var len = lenFn() >>> 0;
+    return decoder.decode(new Uint8Array(memory.buffer, ptr, len));
+  }
+
+  function withStrings(strs, cb) {
+    var parts = strs.map(function (s) { return encoder.encode(s); });
+    var total = parts.reduce(function (n, p) { return n + p.length; }, 0);
+    var base = ex.rf_designer_input_reserve(total) >>> 0;
+    var buf = new Uint8Array(memory.buffer);
+    var pairs = [];
+    var off = 0;
+    for (var i = 0; i < parts.length; i++) {
+      var p = parts[i];
+      if (p.length > 0) buf.set(p, base + off);
+      pairs.push([base + off, p.length]);
+      off += p.length;
+    }
+    return cb(pairs);
+  }
+
+  function setProp(key, value) {
+    return withStrings([key, value], function (p) {
+      return ex.rf_designer_set_property(p[0][0], p[0][1], p[1][0], p[1][1]); // 1/0
+    }) !== 0;
+  }
+
+  function setDocProp(key, value) {
+    return withStrings([key, value], function (p) {
+      return ex.rf_designer_set_doc_property(p[0][0], p[0][1], p[1][0], p[1][1]);
+    }) !== 0;
+  }
+
+  function dropTagAt(tag, x, y) {
+    return withStrings([tag], function (p) {
+      return ex.rf_designer_drop_component(p[0][0], p[0][1], x, y);
+    }) !== 0;
+  }
+
+  function applyMxmlText(src) {
+    return withStrings([src], function (p) {
+      return ex.rf_designer_apply_mxml(p[0][0], p[0][1]);
+    }) !== 0;
+  }
+
+  function formatNum(v) {
+    if (typeof v !== 'number' || !isFinite(v)) return '0';
+    var r = Math.round(v);
+    if (Math.abs(v - r) < 0.0005) return String(r);
+    return String(Math.round(v * 1000) / 1000);
+  }
+
+  function formatSize(s, key) {
+    var percent = s[key + 'Percent'];
+    return percent === null || percent === undefined ? formatNum(s[key]) : formatNum(percent) + '%';
+  }
+
+  // ------------------------------------------------------------------
+  // canvas rendering / selection overlay
+  // ------------------------------------------------------------------
+  function ensureCanvasSize(w, h) {
+    if (stageCanvas.width !== w || stageCanvas.height !== h) {
+      stageCanvas.width = w;
+      stageCanvas.height = h;
+      overlayCanvas.width = w;
+      overlayCanvas.height = h;
+      frameImageData = null;
+    }
+    stageCanvas.style.width = w + 'px';
+    stageCanvas.style.height = h + 'px';
+    overlayCanvas.style.width = w + 'px';
+    overlayCanvas.style.height = h + 'px';
+  }
+
+  function drawOverlay() {
+    var w = overlayCanvas.width;
+    var h = overlayCanvas.height;
+    overlayCtx.clearRect(0, 0, w, h);
+    if (!state || !state.selected) return;
+    var s = state.selected;
+    var x = s.x, y = s.y, sw = s.width, sh = s.height;
+    overlayCtx.save();
+    overlayCtx.lineWidth = 1;
+    overlayCtx.strokeStyle = '#1a73e8';
+    overlayCtx.setLineDash([]);
+    var rx = Math.round(x) + 0.5;
+    var ry = Math.round(y) + 0.5;
+    var rw = Math.max(0, Math.round(sw) - 1);
+    var rh = Math.max(0, Math.round(sh) - 1);
+    overlayCtx.strokeRect(rx, ry, rw, rh);
+    var handles = [
+      [x, y], [x + sw / 2, y], [x + sw, y],
+      [x + sw, y + sh / 2], [x + sw, y + sh],
+      [x + sw / 2, y + sh], [x, y + sh], [x, y + sh / 2]
+    ];
+    for (var i = 0; i < handles.length; i++) {
+      var hx = Math.round(handles[i][0]) - 4;
+      var hy = Math.round(handles[i][1]) - 4;
+      overlayCtx.fillStyle = '#ffffff';
+      overlayCtx.fillRect(hx, hy, 8, 8);
+      overlayCtx.strokeStyle = '#1a73e8';
+      overlayCtx.strokeRect(hx + 0.5, hy + 0.5, 7, 7);
+    }
+    overlayCtx.restore();
+  }
+
+  function renderFrame() {
+    var w = state.width, h = state.height;
+    ensureCanvasSize(w, h);
+    ex.rf_designer_render();
+    var ptr = ex.rf_designer_frame_ptr() >>> 0;
+    var len = ex.rf_designer_frame_len() >>> 0;
+    if (len < w * h * 4) return;
+    if (!frameImageData || frameImageData.width !== w || frameImageData.height !== h) {
+      frameImageData = new ImageData(new Uint8ClampedArray(w * h * 4), w, h);
+    }
+    frameImageData.data.set(new Uint8Array(memory.buffer, ptr, len));
+    stageCtx.putImageData(frameImageData, 0, 0);
+  }
+
+  // ------------------------------------------------------------------
+  // toolbox / outline
+  // ------------------------------------------------------------------
+  function badgeForTag(tag) {
+    return tag.indexOf('flexlib:') === 0 ? 'FL' : 'MX';
+  }
+  function badgeClassForTag(tag) {
+    return tag.indexOf('flexlib:') === 0 ? 'flexlib' : 'mx';
+  }
+
+  function buildToolbox() {
+    var container = $('toolbox');
+    container.innerHTML = '';
+    var groups = [];
+    var groupMap = {};
+    catalog.forEach(function (entry) {
+      if (!groupMap[entry.category]) {
+        groupMap[entry.category] = { name: entry.category, entries: [] };
+        groups.push(groupMap[entry.category]);
+      }
+      groupMap[entry.category].entries.push(entry);
+    });
+    groups.forEach(function (group) {
+      var wrap = document.createElement('div');
+      wrap.className = 'tool-group';
+      wrap.dataset.category = group.name;
+      var header = document.createElement('div');
+      header.className = 'tool-group-header';
+      header.tabIndex = 0;
+      header.setAttribute('role', 'button');
+      header.setAttribute('aria-expanded', 'true');
+      header.title = 'Click to collapse or expand this group';
+      var title = document.createElement('span');
+      title.className = 'group-title';
+      var caret = document.createElement('span');
+      caret.className = 'group-caret';
+      caret.textContent = '▾';
+      var titleText = document.createElement('span');
+      titleText.textContent = group.name;
+      title.appendChild(caret);
+      title.appendChild(titleText);
+      var count = document.createElement('span');
+      count.className = 'group-count';
+      count.textContent = String(group.entries.length);
+      header.appendChild(title);
+      header.appendChild(count);
+      wrap.appendChild(header);
+      group.entries.forEach(function (entry) {
+        var item = document.createElement('div');
+        item.className = 'tool-item';
+        item.dataset.tag = entry.tag;
+        item.dataset.label = entry.label;
+        item.title = entry.className + ' — ' + entry.description;
+        item.tabIndex = 0;
+        item.setAttribute('role', 'button');
+        var badge = document.createElement('span');
+        badge.className = 'tool-badge ' + (entry.flexlib ? 'flexlib' : 'mx');
+        badge.textContent = entry.flexlib ? 'FL' : 'MX';
+        var text = document.createElement('span');
+        text.className = 'tool-text';
+        var name = document.createElement('span');
+        name.className = 'tool-name';
+        name.textContent = entry.label;
+        var desc = document.createElement('span');
+        desc.className = 'tool-desc';
+        desc.textContent = entry.description;
+        text.appendChild(name);
+        text.appendChild(desc);
+        item.appendChild(badge);
+        item.appendChild(text);
+        wrap.appendChild(item);
+      });
+      container.appendChild(wrap);
+    });
+    $('toolboxCount').textContent = catalog.length + ' components';
+    filterToolbox();
+  }
+
+  function filterToolbox() {
+    var q = $('toolboxFilter').value.trim().toLowerCase();
+    var filtering = !!q;
+    var visibleCount = 0;
+    var groups = $('toolbox').querySelectorAll('.tool-group');
+    groups.forEach(function (group) {
+      var any = 0;
+      group.querySelectorAll('.tool-item').forEach(function (item) {
+        var entry = catalog.find(function (e) { return e.tag === item.dataset.tag; });
+        var hay = (item.dataset.tag + ' ' + item.textContent + ' ' + (entry ? entry.description : '')).toLowerCase();
+        var show = !q || hay.indexOf(q) !== -1;
+        item.style.display = show ? '' : 'none';
+        if (show) any++;
+      });
+      var category = group.dataset.category || '';
+      var collapsed = !!collapsedToolGroups[category] && !filtering;
+      group.classList.toggle('collapsed', collapsed);
+      group.classList.toggle('hidden', any === 0);
+      var header = group.querySelector('.tool-group-header');
+      if (header) {
+        header.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+        var caret = header.querySelector('.group-caret');
+        if (caret) caret.textContent = collapsed ? '▸' : '▾';
+      }
+      visibleCount += any;
+    });
+    var empty = $('toolbox').querySelector('.toolbox-empty');
+    if (visibleCount === 0) {
+      if (!empty) {
+        empty = document.createElement('div');
+        empty.className = 'toolbox-empty';
+        empty.textContent = 'No components match the filter.';
+        $('toolbox').appendChild(empty);
+      }
+    } else if (empty) {
+      empty.remove();
+    }
+  }
+
+  function updateOutline() {
+    var list = $('outlineList');
+    list.innerHTML = '';
+    $('outlineCount').textContent = String(state.widgets.length);
+    if (state.widgets.length === 0) {
+      var empty = document.createElement('div');
+      empty.className = 'outline-empty';
+      empty.textContent = 'No components yet. Drag one from the Toolbox.';
+      list.appendChild(empty);
+      return;
+    }
+    state.widgets.forEach(function (w) {
+      var row = document.createElement('div');
+      var depth = w.depth || 0;
+      row.className = 'outline-item' + (state.selectedIndex === w.index ? ' selected' : '');
+      row.style.paddingLeft = (8 + depth * 14) + 'px';
+      row.dataset.index = String(w.index);
+      row.title = w.container ? (w.label + ' container') : w.label;
+      var badge = document.createElement('span');
+      badge.className = 'tool-badge ' + badgeClassForTag(w.tag);
+      badge.style.width = '20px';
+      badge.style.height = '16px';
+      badge.style.fontSize = '8px';
+      badge.textContent = badgeForTag(w.tag);
+      var label = document.createElement('span');
+      label.className = 'outline-label';
+      label.textContent = (w.container ? '▸ ' : '') + w.label;
+      var id = document.createElement('span');
+      id.className = 'outline-id';
+      id.textContent = w.id;
+      row.appendChild(badge);
+      row.appendChild(label);
+      row.appendChild(id);
+      if (!w.visible) {
+        var hidden = document.createElement('span');
+        hidden.className = 'outline-hidden';
+        hidden.textContent = 'hidden';
+        row.appendChild(hidden);
+      }
+      list.appendChild(row);
+    });
+  }
+
+  // ------------------------------------------------------------------
+  // Toolbox / Document Outline splitter
+  // ------------------------------------------------------------------
+  function initOutlineSplitter() {
+    var splitter = $('outlineSplitter');
+    var outline = document.querySelector('.outline-section');
+    var left = document.querySelector('.left-panel');
+    if (!splitter || !outline || !left) return;
+
+    function limits() {
+      var project = document.querySelector('.project-section');
+      var projectVisible = project && window.getComputedStyle(project).display !== 'none';
+      var projectHeight = projectVisible ? project.getBoundingClientRect().height : 0;
+      var available = left.getBoundingClientRect().height - projectHeight -
+        (splitter.getBoundingClientRect().height || 8) - 120;
+      var min = 110;
+      return { min: min, max: Math.max(min, available) };
+    }
+
+    function applyHeight(value) {
+      var bounds = limits();
+      var height = Math.max(bounds.min, Math.min(bounds.max, value));
+      outline.style.flex = '0 0 ' + height + 'px';
+      outline.style.maxHeight = 'none';
+      splitter.setAttribute('aria-valuenow', String(Math.round(height)));
+      splitter.setAttribute('aria-valuemax', String(Math.round(bounds.max)));
+      return height;
+    }
+
+    function begin(event) {
+      if (event.button !== 0 || outlineSplitterDrag) return;
+      event.preventDefault();
+      var bounds = limits();
+      outlineSplitterDrag = {
+        pointerId: event.pointerId,
+        startY: event.clientY,
+        startHeight: outline.getBoundingClientRect().height,
+        min: bounds.min,
+        max: bounds.max,
+        cursor: document.body.style.cursor,
+        userSelect: document.body.style.userSelect
+      };
+      try { splitter.setPointerCapture(event.pointerId); } catch (_) { /* window listeners below also work */ }
+      splitter.focus();
+      splitter.classList.add('dragging');
+      document.body.style.cursor = 'row-resize';
+      document.body.style.userSelect = 'none';
+    }
+
+    function move(event) {
+      var drag = outlineSplitterDrag;
+      if (!drag || event.pointerId !== drag.pointerId) return;
+      event.preventDefault();
+      // Outline is below the splitter: moving the splitter down must shrink
+      // Outline (and grow Toolbox), so the splitter follows the pointer.
+      var value = drag.startHeight - (event.clientY - drag.startY);
+      applyHeight(Math.max(drag.min, Math.min(drag.max, value)));
+    }
+
+    function end(event) {
+      var drag = outlineSplitterDrag;
+      if (!drag || (event.pointerId !== undefined && event.pointerId !== drag.pointerId)) return;
+      try {
+        if (splitter.hasPointerCapture(drag.pointerId)) {
+          splitter.releasePointerCapture(drag.pointerId);
+        }
+      } catch (_) { /* capture may already have been released by the webview */ }
+      outlineSplitterDrag = null;
+      splitter.classList.remove('dragging');
+      document.body.style.cursor = drag.cursor;
+      document.body.style.userSelect = drag.userSelect;
+    }
+
+    splitter.addEventListener('pointerdown', begin);
+    // Listen on window as well as using capture: some VS Code webviews do not
+    // deliver captured pointer moves reliably when the pointer leaves the splitter.
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', end);
+    window.addEventListener('pointercancel', end);
+    splitter.addEventListener('keydown', function (event) {
+      if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown' &&
+          event.key !== 'Home' && event.key !== 'End') return;
+      event.preventDefault();
+      var bounds = limits();
+      var value = outline.getBoundingClientRect().height;
+      if (event.key === 'ArrowUp') value += event.shiftKey ? 32 : 8;
+      else if (event.key === 'ArrowDown') value -= event.shiftKey ? 32 : 8;
+      else if (event.key === 'Home') value = bounds.min;
+      else value = bounds.max;
+      applyHeight(value);
+    });
+    window.addEventListener('resize', function () {
+      if (!outlineSplitterDrag) applyHeight(outline.getBoundingClientRect().height);
+    });
+    applyHeight(outline.getBoundingClientRect().height);
+  }
+
+  // ------------------------------------------------------------------
+  // VS Code webview bridge
+  // ------------------------------------------------------------------
+  function scheduleVsCodeChange() {
+    if (!isVsCode || vsSuppressSync || !vsReady) return;
+    if (activeTab === 'mxml' && mxmlDirty) return;
+    if (canvasPointerActive || (state && state.drag)) return;
+    if (vsChangeTimer) clearTimeout(vsChangeTimer);
+    vsChangeTimer = setTimeout(sendVsCodeChangeNow, 120);
+  }
+
+  function sendVsCodeChangeNow() {
+    if (vsChangeTimer) { clearTimeout(vsChangeTimer); vsChangeTimer = null; }
+    if (!isVsCode || vsSuppressSync || !vsReady || !ex) return;
+    if (activeTab === 'mxml' && mxmlDirty) return;
+    if (canvasPointerActive || (state && state.drag)) return;
+    var text = canonicalMxml();
+    if (text === vsLastSentText) return;
+    vsLastSentText = text;
+    fileDirty = true;
+    updateFileChrome();
+    vscodeApi.postMessage({ type: 'change', text: text });
+  }
+
+  function applyVsCodeDocumentText(text) {
+    vsSuppressSync = true;
+    try {
+      var ok;
+      if (!text || !text.trim()) {
+        ex.rf_designer_new_empty();
+        ex.rf_designer_clear_error();
+        ok = true;
+      } else {
+        ok = applyMxmlText(text);
+        if (ok) ex.rf_designer_clear_error();
+      }
+      mxmlDirty = false;
+      $('mxmlDirtyBadge').classList.add('hidden');
+      if (!ok) {
+        var errMsg = (state && state.error) ? state.error : 'MXML could not be parsed';
+        refresh();
+        mxmlApplyError = errMsg;
+        updateMxmlError();
+        updateChrome();
+        return false;
+      }
+      mxmlApplyError = null;
+      refresh();
+      updateMxmlError();
+      vsLastSentText = canonicalMxml();
+      return true;
+    } finally {
+      vsSuppressSync = false;
+    }
+  }
+
+  function initVsCode() {
+    window.addEventListener('message', function (event) {
+      var msg = event.data || {};
+      if (msg.type === 'init') {
+        vsFileName = msg.fileName || 'Untitled.mxml';
+        vsUri = msg.uri || '';
+        vsReady = true;
+        fileBusy = false;
+        applyVsCodeDocumentText(msg.text || '');
+        fileDirty = !!msg.dirty;
+        mxmlApplyError = mxmlApplyError || null;
+        updateChrome();
+        updateMxmlError();
+        flashProjectNotice('Opened ' + vsFileName);
+        if (activeTab === 'mxml') refreshMxmlText();
+        return;
+      }
+      if (msg.type === 'documentChanged') {
+        vsReady = true;
+        if (msg.fileName) vsFileName = msg.fileName;
+        applyVsCodeDocumentText(msg.text || '');
+        fileDirty = !!msg.dirty;
+        updateChrome();
+        updateMxmlError();
+        if (activeTab === 'mxml' && !mxmlDirty) refreshMxmlText();
+        flashProjectNotice('Updated from editor');
+        return;
+      }
+      if (msg.type === 'saved') {
+        if (msg.fileName) vsFileName = msg.fileName;
+        fileDirty = false;
+        vsLastSentText = canonicalMxml();
+        updateChrome();
+        updateFileChrome();
+        flashProjectNotice('Saved ' + vsFileName);
+        return;
+      }
+      if (msg.type === 'dirty') {
+        fileDirty = !!msg.dirty;
+        updateFileChrome();
+        return;
+      }
+      if (msg.type === 'codeSynced') {
+        flashProjectNotice('Synced ' + (msg.fileName || rustFileName()));
+        return;
+      }
+      if (msg.type === 'error') {
+        var em = msg.message || 'VS Code error';
+        projectError = em;
+        updateChrome();
+        flashProjectNotice(em);
+        return;
+      }
+    });
+    vscodeApi.postMessage({ type: 'ready' });
+  }
+
+  // ------------------------------------------------------------------
+  // project / SQLite MXML file management
+  // ------------------------------------------------------------------
+  async function apiFetch(path, options) {
+    options = options || {};
+    var init = { method: options.method || 'GET', cache: 'no-store', headers: {} };
+    if (options.body !== undefined) {
+      init.headers['Content-Type'] = 'application/json';
+      init.body = JSON.stringify(options.body);
+    }
+    var resp;
+    try {
+      resp = await fetch(path, init);
+    } catch (err) {
+      var netErr = new Error('Network error: ' + (err && err.message ? err.message : String(err)));
+      netErr.network = true;
+      throw netErr;
+    }
+    var text = await resp.text();
+    var data = null;
+    if (text) {
+      try { data = JSON.parse(text); } catch (_) {}
+    }
+    if (!resp.ok) {
+      var msg = data && (data.error || data.message) ? (data.error || data.message) : ('HTTP ' + resp.status);
+      var httpErr = new Error(msg);
+      httpErr.status = resp.status;
+      httpErr.data = data;
+      throw httpErr;
+    }
+    return data;
+  }
+
+  function canonicalMxml() {
+    return readOut(ex.rf_designer_mxml_build, ex.rf_designer_mxml_len);
+  }
+
+  function updateFileChrome() {
+    if (isVsCode) {
+      $('btnSave').disabled = !vsReady || fileBusy;
+      $('btnSaveFile').disabled = true;
+      $('btnDeleteFile').disabled = true;
+      $('btnNewFile').disabled = true;
+      $('btnExportProject').disabled = true;
+      $('btnRenameProject').disabled = true;
+      $('btnDeleteProject').disabled = true;
+      var vsName = vsFileName || 'Untitled.mxml';
+      if ($('mxmlFilename')) $('mxmlFilename').textContent = vsName + (fileDirty ? ' *' : '');
+      document.title = (fileDirty ? '* ' : '') + vsName + ' — FlexUI Designer';
+      return;
+    }
+    var hasFile = !!(currentProjectId && currentFilePath);
+    var busy = fileBusy;
+    $('btnSave').disabled = !hasFile || busy;
+    $('btnSaveFile').disabled = !hasFile || busy;
+    $('btnDeleteFile').disabled = !hasFile || busy;
+    $('btnNewFile').disabled = !currentProjectId || busy;
+    $('btnExportProject').disabled = !currentProjectId || busy;
+    $('btnRenameProject').disabled = !currentProjectId || busy;
+    $('btnDeleteProject').disabled = !currentProjectId || busy;
+    var name = currentFilePath || 'Untitled.mxml';
+    var label = (currentProject ? currentProject.name + ' / ' : '') + name + (fileDirty ? ' *' : '');
+    if ($('mxmlFilename')) $('mxmlFilename').textContent = label;
+    document.title = (fileDirty ? '* ' : '') + name + ' — FlexUI Designer';
+  }
+
+  function renderProjectStatus() {
+    var el = $('projectStatus');
+    var count = $('projectCount');
+    if (count) count.textContent = currentProject ? (projectFiles.length + (projectFiles.length === 1 ? ' file' : ' files')) : '';
+    if (!apiOnline) {
+      el.textContent = projectError || 'Project API unavailable — run node server/index.mjs';
+      el.className = 'project-status error';
+      return;
+    }
+    if (!currentProject) {
+      el.textContent = projectError || 'No project selected';
+      el.className = 'project-status' + (projectError ? ' error' : '');
+      return;
+    }
+    el.textContent = 'SQLite · ' + projectFiles.length + (projectFiles.length === 1 ? ' file' : ' files') +
+      (fileDirty ? ' · unsaved changes' : '') + (projectError ? ' · ' + projectError : '');
+    el.className = 'project-status' + (projectError ? ' error' : '');
+  }
+
+  function setProjectError(msg) {
+    projectError = msg || '';
+    renderProjectStatus();
+    updateChrome();
+  }
+
+  function flashProjectNotice(msg) {
+    projectNotice = msg || '';
+    if (projectNoticeTimer) clearTimeout(projectNoticeTimer);
+    projectNoticeTimer = null;
+    updateChrome();
+    if (projectNotice) {
+      var shown = projectNotice;
+      projectNoticeTimer = setTimeout(function () {
+        if (projectNotice === shown) {
+          projectNotice = '';
+          projectNoticeTimer = null;
+          updateChrome();
+        }
+      }, 4000);
+    }
+  }
+
+  function handleProjectError(err) {
+    if (err && (err.network || (err.status === 404 && !err.data))) apiOnline = false;
+    var msg = err && err.message ? err.message : String(err);
+    projectError = 'Project error: ' + msg;
+    renderProjectSelect();
+    renderProjectStatus();
+    updateChrome();
+    console.warn('Project API error:', err);
+  }
+
+  function setFileDirty(v) {
+    v = !!v;
+    if (fileDirty === v) return;
+    fileDirty = v;
+    renderFileTree();
+    renderProjectStatus();
+    updateFileChrome();
+  }
+
+  function syncDirtyFlag() {
+    if (!ex) return;
+    if (isVsCode) return;
+    if (mxmlDirty && activeTab === 'mxml') {
+      setFileDirty(true);
+      return;
+    }
+    if (!currentProjectId || !currentFilePath || savedCanonical === null) {
+      setFileDirty(false);
+      return;
+    }
+    setFileDirty(canonicalMxml() !== savedCanonical);
+  }
+
+  function renderProjectSelect() {
+    var sel = $('projectSelect');
+    sel.innerHTML = '';
+    if (!projects.length) {
+      var opt = document.createElement('option');
+      opt.value = '';
+      opt.textContent = apiOnline ? 'No projects' : 'Project service offline';
+      sel.appendChild(opt);
+      sel.disabled = true;
+    } else {
+      sel.disabled = false;
+      projects.forEach(function (p) {
+        var o = document.createElement('option');
+        o.value = String(p.id);
+        o.textContent = p.name + ' (' + (p.fileCount == null ? 0 : p.fileCount) + ')';
+        o.title = p.description || p.name;
+        sel.appendChild(o);
+      });
+      if (currentProjectId) sel.value = String(currentProjectId);
+    }
+    updateFileChrome();
+  }
+
+  function buildFileTree(files) {
+    var root = { dirs: new Map(), files: [], name: '', path: '' };
+    files.forEach(function (f) {
+      var parts = f.path.split('/');
+      var node = root;
+      for (var i = 0; i < parts.length - 1; i++) {
+        var seg = parts[i];
+        if (!node.dirs.has(seg)) {
+          node.dirs.set(seg, {
+            dirs: new Map(),
+            files: [],
+            name: seg,
+            path: parts.slice(0, i + 1).join('/')
+          });
+        }
+        node = node.dirs.get(seg);
+      }
+      node.files.push(f);
+    });
+    return root;
+  }
+
+  function renderFileTree() {
+    var list = $('fileTree');
+    if (!list) return;
+    list.innerHTML = '';
+    if (!currentProject) {
+      var emptyProject = document.createElement('div');
+      emptyProject.className = 'file-tree-empty';
+      emptyProject.textContent = apiOnline ? 'Select or create a project.' : 'Project API unavailable. Start the Node server with SQLite support.';
+      list.appendChild(emptyProject);
+      return;
+    }
+    if (!projectFiles.length) {
+      var emptyFiles = document.createElement('div');
+      emptyFiles.className = 'file-tree-empty';
+      emptyFiles.textContent = 'No MXML files yet. Click New MXML to create one.';
+      list.appendChild(emptyFiles);
+      return;
+    }
+    var root = buildFileTree(projectFiles);
+    function appendFile(parent, file, depth) {
+      var row = document.createElement('div');
+      row.className = 'file-row' + (file.path === currentFilePath ? ' active' : '');
+      row.dataset.path = file.path;
+      row.style.paddingLeft = (8 + depth * 12) + 'px';
+      row.title = file.path;
+      var badge = document.createElement('span');
+      badge.className = 'file-badge';
+      badge.textContent = 'X';
+      var name = document.createElement('span');
+      name.className = 'file-name';
+      name.textContent = file.name;
+      row.appendChild(badge);
+      row.appendChild(name);
+      if (file.path === currentFilePath && fileDirty) {
+        var dot = document.createElement('span');
+        dot.className = 'file-dirty-dot';
+        dot.title = 'Unsaved changes';
+        row.appendChild(dot);
+      }
+      parent.appendChild(row);
+    }
+    function appendDir(parent, dirNode, depth) {
+      var key = currentProjectId + ':' + dirNode.path;
+      var collapsed = !!folderCollapsed[key];
+      var header = document.createElement('div');
+      header.className = 'file-dir-row';
+      header.dataset.dirKey = key;
+      header.style.paddingLeft = (8 + depth * 12) + 'px';
+      header.title = 'Click to ' + (collapsed ? 'expand' : 'collapse') + ' ' + dirNode.path;
+      var caret = document.createElement('span');
+      caret.className = 'file-caret';
+      caret.textContent = collapsed ? '▸' : '▾';
+      var name = document.createElement('span');
+      name.className = 'file-dir-name';
+      name.textContent = dirNode.name;
+      header.appendChild(caret);
+      header.appendChild(name);
+      parent.appendChild(header);
+      if (!collapsed) {
+        Array.from(dirNode.dirs.keys()).sort(function (a, b) { return a.localeCompare(b); }).forEach(function (k) {
+          appendDir(parent, dirNode.dirs.get(k), depth + 1);
+        });
+        dirNode.files.slice().sort(function (a, b) { return a.name.localeCompare(b.name); }).forEach(function (f) {
+          appendFile(parent, f, depth + 1);
+        });
+      }
+    }
+    Array.from(root.dirs.keys()).sort(function (a, b) { return a.localeCompare(b); }).forEach(function (k) {
+      appendDir(list, root.dirs.get(k), 0);
+    });
+    root.files.slice().sort(function (a, b) { return a.name.localeCompare(b.name); }).forEach(function (f) {
+      appendFile(list, f, 0);
+    });
+  }
+
+  async function reloadProjectList(preferredId) {
+    var data = await apiFetch('/api/projects');
+    projects = data.projects || [];
+    apiOnline = true;
+    if (preferredId) currentProjectId = preferredId;
+    if (!currentProjectId || !projects.some(function (p) { return p.id === currentProjectId; })) {
+      currentProjectId = projects.length ? projects[0].id : null;
+    }
+    renderProjectSelect();
+    return projects;
+  }
+
+  async function refreshCurrentProjectFiles() {
+    if (!currentProjectId) return;
+    var data = await apiFetch('/api/projects/' + currentProjectId);
+    currentProject = data.project;
+    projectFiles = data.files || [];
+    projects = projects.map(function (p) {
+      return p.id === currentProject.id ? Object.assign({}, p, currentProject) : p;
+    });
+    renderProjectSelect();
+    renderFileTree();
+    renderProjectStatus();
+    updateFileChrome();
+  }
+
+  async function openFile(path, opts) {
+    opts = opts || {};
+    if (!currentProjectId || !ex) return false;
+    if (fileBusy) return false;
+    if (!opts.skipConfirm && fileDirty) {
+      if (!confirm('Discard unsaved changes in ' + (currentFilePath || 'the current file') + '?')) return false;
+    }
+    fileBusy = true;
+    updateFileChrome();
+    try {
+      setProjectError('');
+      var data = await apiFetch('/api/projects/' + currentProjectId + '/file?path=' + encodeURIComponent(path));
+      var ok = applyMxmlText(data.content);
+      mxmlDirty = false;
+      $('mxmlDirtyBadge').classList.add('hidden');
+      if (!ok) {
+        refresh();
+        var errMsg = (state && state.error) ? state.error : 'MXML could not be parsed';
+        mxmlApplyError = errMsg;
+        updateMxmlError();
+        setProjectError('Failed to open ' + path + ': ' + errMsg);
+        return false;
+      }
+      ex.rf_designer_clear_error();
+      currentFilePath = data.path || path;
+      mxmlApplyError = null;
+      savedCanonical = canonicalMxml();
+      fileDirty = false;
+      refreshMxmlText();
+      refresh();
+      renderFileTree();
+      renderProjectStatus();
+      updateFileChrome();
+      flashProjectNotice('Opened ' + currentFilePath);
+      return true;
+    } catch (err) {
+      handleProjectError(err);
+      return false;
+    } finally {
+      fileBusy = false;
+      updateFileChrome();
+    }
+  }
+
+  async function openProject(id, opts) {
+    opts = opts || {};
+    if (!opts.skipConfirm && fileDirty) {
+      if (!confirm('Discard unsaved changes in ' + (currentFilePath || 'the current file') + '?')) return false;
+    }
+    try {
+      setProjectError('');
+      var data = await apiFetch('/api/projects/' + id);
+      currentProjectId = data.project.id;
+      currentProject = data.project;
+      projectFiles = data.files || [];
+      projects = projects.map(function (p) {
+        return p.id === currentProject.id ? Object.assign({}, p, currentProject) : p;
+      });
+      renderProjectSelect();
+      renderFileTree();
+      renderProjectStatus();
+      updateFileChrome();
+      var path = opts.filePath || null;
+      if (!path) {
+        var main = projectFiles.find(function (f) { return f.path === 'Application.mxml'; });
+        path = main ? main.path : (projectFiles.length ? projectFiles[0].path : null);
+      }
+      if (path) return await openFile(path, { skipConfirm: true });
+      currentFilePath = null;
+      savedCanonical = null;
+      fileDirty = false;
+      mxmlDirty = false;
+      mxmlApplyError = null;
+      ex.rf_designer_new_empty();
+      ex.rf_designer_clear_error();
+      refreshMxmlText();
+      refresh();
+      renderFileTree();
+      renderProjectStatus();
+      updateFileChrome();
+      return true;
+    } catch (err) {
+      handleProjectError(err);
+      return false;
+    }
+  }
+
+  function applyEditorToDesigner(switchToDesigner) {
+    var src = $('mxmlEditor').value;
+    mxmlApplyError = null;
+    var ok = applyMxmlText(src);
+    if (ok) {
+      mxmlDirty = false;
+      $('mxmlDirtyBadge').classList.add('hidden');
+      if (switchToDesigner !== false) switchTab('designer');
+      refresh();
+    } else {
+      refresh();
+      mxmlApplyError = (state && state.error) ? state.error : 'MXML could not be applied';
+      updateMxmlError();
+    }
+    return ok;
+  }
+
+  async function saveCurrentFile() {
+    if (isVsCode) {
+      if (!vsReady || !ex) return false;
+      if (activeTab === 'mxml' && mxmlDirty) {
+        if (!applyEditorToDesigner(false)) return false;
+      }
+      if (vsChangeTimer) { clearTimeout(vsChangeTimer); vsChangeTimer = null; }
+      var vsText = canonicalMxml();
+      vsLastSentText = vsText;
+      vscodeApi.postMessage({ type: 'save', text: vsText });
+      return true;
+    }
+    if (!currentProjectId || !currentFilePath || fileBusy || !ex) return false;
+    if (activeTab === 'mxml' && mxmlDirty) {
+      if (!applyEditorToDesigner(false)) return false;
+    }
+    fileBusy = true;
+    updateFileChrome();
+    try {
+      setProjectError('');
+      var content = canonicalMxml();
+      var data = await apiFetch('/api/projects/' + currentProjectId + '/file?path=' + encodeURIComponent(currentFilePath), {
+        method: 'PUT',
+        body: { content: content }
+      });
+      savedCanonical = content;
+      fileDirty = false;
+      mxmlDirty = false;
+      if (data.project) {
+        currentProject = data.project;
+        projects = projects.map(function (p) {
+          return p.id === currentProject.id ? Object.assign({}, p, currentProject) : p;
+        });
+      }
+      if (data.files) projectFiles = data.files;
+      renderProjectSelect();
+      renderFileTree();
+      renderProjectStatus();
+      refresh();
+      flashProjectNotice('Saved ' + currentFilePath);
+      return true;
+    } catch (err) {
+      handleProjectError(err);
+      return false;
+    } finally {
+      fileBusy = false;
+      updateFileChrome();
+    }
+  }
+
+  async function exportCurrentProject() {
+    if (!currentProjectId || fileBusy) return;
+    if (fileDirty || (activeTab === 'mxml' && mxmlDirty)) {
+      var saved = await saveCurrentFile();
+      if (!saved) return;
+    }
+    try {
+      var a = document.createElement('a');
+      a.href = '/api/projects/' + currentProjectId + '/export';
+      a.download = (currentProject ? currentProject.name : 'project') + '.zip';
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      flashProjectNotice('Exported project ZIP');
+    } catch (err) {
+      setProjectError('Could not export project: ' + (err && err.message ? err.message : String(err)));
+    }
+  }
+
+  async function deleteCurrentFile() {
+    if (!currentProjectId || !currentFilePath || fileBusy) return;
+    var doomed = currentFilePath;
+    if (!confirm('Delete ' + doomed + ' from this project?')) return;
+    fileBusy = true;
+    updateFileChrome();
+    var deletedOk = false;
+    try {
+      setProjectError('');
+      var data = await apiFetch('/api/projects/' + currentProjectId + '/file?path=' + encodeURIComponent(doomed), { method: 'DELETE' });
+      if (data.project) {
+        currentProject = data.project;
+        projects = projects.map(function (p) {
+          return p.id === currentProject.id ? Object.assign({}, p, currentProject) : p;
+        });
+      }
+      if (data.files) projectFiles = data.files;
+      currentFilePath = null;
+      savedCanonical = null;
+      fileDirty = false;
+      mxmlDirty = false;
+      mxmlApplyError = null;
+      renderProjectSelect();
+      renderFileTree();
+      renderProjectStatus();
+      deletedOk = true;
+    } catch (err) {
+      handleProjectError(err);
+    } finally {
+      fileBusy = false;
+      updateFileChrome();
+    }
+    if (!deletedOk) return;
+    var next = projectFiles.find(function (f) { return f.path === 'Application.mxml'; }) || (projectFiles.length ? projectFiles[0] : null);
+    if (next) {
+      await openFile(next.path, { skipConfirm: true });
+    } else {
+      ex.rf_designer_new_empty();
+      ex.rf_designer_clear_error();
+      refreshMxmlText();
+      refresh();
+      renderFileTree();
+      renderProjectStatus();
+      updateFileChrome();
+    }
+    flashProjectNotice('Deleted ' + doomed);
+  }
+
+  async function deleteCurrentProject() {
+    if (!currentProjectId || fileBusy || !currentProject) return;
+    if (!confirm('Delete project "' + currentProject.name + '" and all its MXML files? Unsaved changes will be lost.')) return;
+    fileBusy = true;
+    updateFileChrome();
+    try {
+      setProjectError('');
+      await apiFetch('/api/projects/' + currentProjectId, { method: 'DELETE' });
+      currentProjectId = null;
+      currentProject = null;
+      currentFilePath = null;
+      savedCanonical = null;
+      fileDirty = false;
+      mxmlDirty = false;
+      projectFiles = [];
+      await reloadProjectList(null);
+      if (!projects.length) {
+        var created = await apiFetch('/api/projects', {
+          method: 'POST',
+          body: { name: 'My Flex Project', description: 'Default project' }
+        });
+        currentProjectId = created.project.id;
+        await reloadProjectList(currentProjectId);
+      }
+      fileBusy = false;
+      await openProject(currentProjectId, { skipConfirm: true });
+      flashProjectNotice('Project deleted');
+    } catch (err) {
+      handleProjectError(err);
+    } finally {
+      fileBusy = false;
+      updateFileChrome();
+    }
+  }
+
+  async function initProjects() {
+    try {
+      setProjectError('');
+      await reloadProjectList(currentProjectId);
+      if (!projects.length) {
+        var created = await apiFetch('/api/projects', {
+          method: 'POST',
+          body: { name: 'My Flex Project', description: 'Default project' }
+        });
+        currentProjectId = created.project.id;
+        await reloadProjectList(currentProjectId);
+      }
+      apiOnline = true;
+      renderProjectStatus();
+      await openProject(currentProjectId, { skipConfirm: true });
+    } catch (err) {
+      if (err && (err.network || (err.status === 404 && !err.data))) apiOnline = false;
+      projectError = 'Project service unavailable: ' + (err && err.message ? err.message : String(err));
+      currentProject = null;
+      projectFiles = [];
+      renderProjectSelect();
+      renderProjectStatus();
+      renderFileTree();
+      updateFileChrome();
+      console.warn('Project API unavailable:', err);
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // modal dialogs
+  // ------------------------------------------------------------------
+  function openModal(config) {
+    modalSubmitHandler = config.onSubmit || null;
+    $('modalTitle').textContent = config.title || 'Dialog';
+    $('modalOk').textContent = config.okLabel || 'OK';
+    var body = $('modalBody');
+    body.innerHTML = '';
+    var first = null;
+    (config.fields || []).forEach(function (f) {
+      var row = document.createElement('div');
+      row.className = 'modal-field';
+      var label = document.createElement('label');
+      label.textContent = f.label || f.key;
+      var input = document.createElement('input');
+      input.type = f.type || 'text';
+      input.name = f.key;
+      input.value = f.value == null ? '' : String(f.value);
+      input.placeholder = f.placeholder || '';
+      input.autocomplete = 'off';
+      input.spellcheck = false;
+      row.appendChild(label);
+      row.appendChild(input);
+      body.appendChild(row);
+      if (!first) first = input;
+    });
+    if (config.hint) {
+      var hint = document.createElement('div');
+      hint.className = 'modal-hint';
+      hint.textContent = config.hint;
+      body.appendChild(hint);
+    }
+    $('modalError').textContent = '';
+    $('modalError').classList.add('hidden');
+    $('modalOk').disabled = false;
+    $('modalOverlay').classList.remove('hidden');
+    setTimeout(function () {
+      if (first) {
+        first.focus();
+        if (first.select) first.select();
+      }
+    }, 0);
+  }
+
+  function closeModal() {
+    $('modalOverlay').classList.add('hidden');
+    modalSubmitHandler = null;
+  }
+
+  function modalValues() {
+    var vals = {};
+    $('modalBody').querySelectorAll('input,textarea,select').forEach(function (el) {
+      vals[el.name] = el.value;
+    });
+    return vals;
+  }
+
+  $('modalForm').addEventListener('submit', async function (ev) {
+    ev.preventDefault();
+    if (!modalSubmitHandler) return;
+    var handler = modalSubmitHandler;
+    var okBtn = $('modalOk');
+    okBtn.disabled = true;
+    $('modalError').classList.add('hidden');
+    try {
+      await handler(modalValues());
+      if (modalSubmitHandler === handler) closeModal();
+    } catch (err) {
+      var el = $('modalError');
+      el.textContent = err && err.message ? err.message : String(err);
+      el.classList.remove('hidden');
+    } finally {
+      okBtn.disabled = false;
+    }
+  });
+  $('modalCancel').addEventListener('click', closeModal);
+  $('modalOverlay').addEventListener('mousedown', function (ev) {
+    if (ev.target === $('modalOverlay')) closeModal();
+  });
+
+  function openNewProjectModal() {
+    if (fileDirty && !confirm('Create a new project and discard unsaved changes in ' + (currentFilePath || 'the current file') + '?')) return;
+    openModal({
+      title: 'New Project',
+      fields: [
+        { key: 'name', label: 'Project name', value: 'New FlexUI Project', placeholder: 'My Project' },
+        { key: 'description', label: 'Description', value: '', placeholder: 'Optional description' }
+      ],
+      okLabel: 'Create Project',
+      onSubmit: async function (values) {
+        var data = await apiFetch('/api/projects', {
+          method: 'POST',
+          body: { name: values.name, description: values.description }
+        });
+        currentProjectId = data.project.id;
+        await reloadProjectList(currentProjectId);
+        await openProject(currentProjectId, { skipConfirm: true });
+        flashProjectNotice('Created project ' + data.project.name);
+      }
+    });
+  }
+
+  function openRenameProjectModal() {
+    if (!currentProject) return;
+    var pid = currentProject.id;
+    openModal({
+      title: 'Rename Project',
+      fields: [
+        { key: 'name', label: 'Project name', value: currentProject.name },
+        { key: 'description', label: 'Description', value: currentProject.description || '' }
+      ],
+      okLabel: 'Save Changes',
+      onSubmit: async function (values) {
+        var data = await apiFetch('/api/projects/' + pid, {
+          method: 'PATCH',
+          body: { name: values.name, description: values.description }
+        });
+        currentProject = data.project;
+        projects = projects.map(function (p) {
+          return p.id === currentProject.id ? Object.assign({}, p, currentProject) : p;
+        });
+        renderProjectSelect();
+        renderFileTree();
+        renderProjectStatus();
+        updateFileChrome();
+        flashProjectNotice('Renamed project to ' + data.project.name);
+      }
+    });
+  }
+
+  function suggestNewFilePath() {
+    var candidate = 'Application.mxml';
+    var n = 2;
+    var used = {};
+    projectFiles.forEach(function (f) { used[f.path.toLowerCase()] = true; });
+    while (used[candidate.toLowerCase()]) {
+      candidate = 'Application' + n + '.mxml';
+      n++;
+    }
+    return candidate;
+  }
+
+  function openNewFileModal() {
+    if (!currentProjectId || !ex) return;
+    if (fileDirty && !confirm('Create a new MXML file and discard unsaved changes in ' + (currentFilePath || 'the current file') + '?')) return;
+    var previousMxml = canonicalMxml();
+    var previousPath = currentFilePath;
+    var previousSaved = savedCanonical;
+    var previousDirty = fileDirty;
+    var pid = currentProjectId;
+    openModal({
+      title: 'New MXML File',
+      fields: [
+        { key: 'path', label: 'File path', value: suggestNewFilePath(), placeholder: 'screens/Login.mxml' }
+      ],
+      hint: 'Use "/" to place the file in subfolders, for example screens/Login.mxml. The .mxml extension is added automatically.',
+      okLabel: 'Create File',
+      onSubmit: async function (values) {
+        var raw = String(values.path || '').trim().replace(/\\/g, '/').replace(/^\/+/, '');
+        if (!raw) throw new Error('File path is required');
+        if (!/\.mxml$/i.test(raw)) raw += '.mxml';
+        try {
+          ex.rf_designer_new_empty();
+          ex.rf_designer_clear_error();
+          mxmlDirty = false;
+          mxmlApplyError = null;
+          refresh();
+          var content = canonicalMxml();
+          var data = await apiFetch('/api/projects/' + pid + '/files', {
+            method: 'POST',
+            body: { path: raw, content: content }
+          });
+          currentProjectId = pid;
+          if (data.project) {
+            currentProject = data.project;
+            projects = projects.map(function (p) {
+              return p.id === currentProject.id ? Object.assign({}, p, currentProject) : p;
+            });
+          }
+          if (data.files) projectFiles = data.files;
+          currentFilePath = data.file ? data.file.path : raw;
+          savedCanonical = content;
+          fileDirty = false;
+          mxmlDirty = false;
+          mxmlApplyError = null;
+          renderProjectSelect();
+          renderFileTree();
+          renderProjectStatus();
+          refreshMxmlText();
+          refresh();
+          updateFileChrome();
+          flashProjectNotice('Created ' + currentFilePath);
+        } catch (err) {
+          try { applyMxmlText(previousMxml); } catch (_) {}
+          currentFilePath = previousPath;
+          savedCanonical = previousSaved;
+          fileDirty = previousDirty;
+          refreshMxmlText();
+          refresh();
+          renderFileTree();
+          renderProjectStatus();
+          updateFileChrome();
+          throw err;
+        }
+      }
+    });
+  }
+
+  // ------------------------------------------------------------------
+  // status / toolbar / mxml text
+  // ------------------------------------------------------------------
+  function updateChrome() {
+    $('tabInfo').textContent = 'Canvas ' + state.width + ' × ' + state.height + ' · 1:1 pixels';
+    $('stageCaption').textContent = state.width + ' × ' + state.height + ' px' +
+      (armedTag ? ' · placing ' + (armedTag.split(':')[1] || armedTag) : '');
+    $('designerHintRight').textContent = state.selected
+      ? ('Selected ' + state.selected.id + ' · ' + formatNum(state.selected.width) + ' × ' + formatNum(state.selected.height))
+      : (state.widgets.length + (state.widgets.length === 1 ? ' component' : ' components'));
+    $('statusRight').textContent = state.width + ' × ' + state.height + ' · ' +
+      state.widgets.length + (state.widgets.length === 1 ? ' component' : ' components') +
+      ' · grid ' + formatNum(state.gridSize) + 'px' + (state.snapToGrid ? ' · snap on' : '');
+    $('btnUndo').disabled = !state.canUndo;
+    $('btnRedo').disabled = !state.canRedo;
+    $('btnDelete').disabled = state.selectedIndex === null;
+    $('btnDuplicate').disabled = state.selectedIndex === null;
+    var statusMsg = state.status || '';
+    if (armedTag) {
+      var armedEntry = catalog.find(function (e) { return e.tag === armedTag; });
+      statusMsg = 'Click on the canvas to place ' + (armedEntry ? armedEntry.label : armedTag) + ' · Esc to cancel';
+    } else if (projectNotice) {
+      statusMsg = projectNotice;
+    }
+    $('statusMessage').textContent = statusMsg;
+    var combinedError = state.error || projectError || '';
+    $('statusError').textContent = combinedError;
+    var propErr = $('propError');
+    if (state.error) {
+      propErr.textContent = state.error;
+      propErr.classList.remove('hidden');
+    } else {
+      propErr.textContent = '';
+      propErr.classList.add('hidden');
+    }
+    $('mxmlDirtyBadge').classList.toggle('hidden', !mxmlDirty);
+    updateFileChrome();
+  }
+
+  function refreshMxmlText() {
+    var text = readOut(ex.rf_designer_mxml_build, ex.rf_designer_mxml_len);
+    var editor = $('mxmlEditor');
+    if (editor.value !== text) editor.value = text;
+    mxmlDirty = false;
+    $('mxmlDirtyBadge').classList.add('hidden');
+  }
+
+  function refreshRustText() {
+    if (!ex) return;
+    var text = readOut(ex.rf_designer_rust_build, ex.rf_designer_rust_len);
+    var el = $('rustCode');
+    if (el.textContent !== text) el.textContent = text;
+    $('rustFilename').textContent = rustFileName();
+  }
+
+  function rustFileName() {
+    var source = isVsCode ? vsFileName : currentFilePath;
+    source = String(source || 'Application.mxml').replace(/\*\s*$/, '');
+    var parts = source.split(/[\\/]/);
+    var base = parts[parts.length - 1] || 'Application.mxml';
+    return base.replace(/\.mxml$/i, '') + '.rs';
+  }
+
+  function syncCode() {
+    if (!ex) return;
+    if (mxmlDirty && !applyEditorToDesigner(false)) return;
+    var text = readOut(ex.rf_designer_rust_build, ex.rf_designer_rust_len);
+    if (text.indexOf('// rust-mxmlc generation failed:') === 0) {
+      flashProjectNotice(text.split('\n')[0]);
+      return;
+    }
+    var fileName = rustFileName();
+    if (isVsCode) {
+      if (!vsReady) {
+        flashProjectNotice('VS Code is not ready');
+        return;
+      }
+      vscodeApi.postMessage({ type: 'syncCode', fileName: fileName, text: text, sourceUri: vsUri });
+      flashProjectNotice('Syncing ' + fileName + '…');
+      return;
+    }
+    var blob = new Blob([text], { type: 'text/rust;charset=utf-8' });
+    var url = URL.createObjectURL(blob);
+    var link = document.createElement('a');
+    link.href = url;
+    link.download = fileName;
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    flashProjectNotice('Downloaded ' + fileName);
+  }
+
+  function copyRustCode() {
+    var text = $('rustCode').textContent;
+    function fallback() {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
+      document.body.removeChild(ta);
+      flashProjectNotice(ok ? 'Copied generated Rust to clipboard' : 'Copy failed — select the Rust code manually');
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () {
+        flashProjectNotice('Copied generated Rust to clipboard');
+      }, fallback);
+    } else {
+      fallback();
+    }
+  }
+
+  function updateMxmlError() {
+    var el = $('mxmlError');
+    if (mxmlApplyError) {
+      el.textContent = mxmlApplyError;
+      el.classList.remove('hidden');
+    } else {
+      el.textContent = '';
+      el.classList.add('hidden');
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // property panel
+  // ------------------------------------------------------------------
+  function makeSection(title) {
+    var el = document.createElement('div');
+    el.className = 'prop-section-title';
+    el.textContent = title;
+    return el;
+  }
+
+  function makeRow(grid, label, control) {
+    var l = document.createElement('div');
+    l.className = 'prop-row-label';
+    l.textContent = label;
+    var v = document.createElement('div');
+    v.className = 'prop-row-value';
+    if (control) v.appendChild(control);
+    grid.appendChild(l);
+    grid.appendChild(v);
+  }
+
+  function makeColorControl(value, key, isDoc) {
+    var wrap = document.createElement('div');
+    wrap.className = 'color-cell';
+    var picker = document.createElement('input');
+    picker.type = 'color';
+    picker.value = /^#[0-9a-f]{6}$/i.test(value) ? value : '#000000';
+    picker.dataset.prop = key;
+    if (isDoc) picker.dataset.docProp = key;
+    var text = document.createElement('input');
+    text.type = 'text';
+    text.className = 'prop-input';
+    text.value = value;
+    text.spellcheck = false;
+    text.dataset.prop = key;
+    if (isDoc) text.dataset.docProp = key;
+    var commit = function (v) {
+      var ok = isDoc ? setDocProp(key, v) : setProp(key, v);
+      refresh();
+      return ok;
+    };
+    picker.addEventListener('input', function () {
+      text.value = picker.value;
+      commit(picker.value);
+    });
+    text.addEventListener('change', function () {
+      commit(text.value.trim());
+    });
+    wrap.appendChild(picker);
+    wrap.appendChild(text);
+    return wrap;
+  }
+
+  function makeTextControl(key, value, opts) {
+    opts = opts || {};
+    var el = document.createElement(opts.multiline ? 'textarea' : 'input');
+    if (!opts.multiline) el.type = opts.type || 'text';
+    el.className = 'prop-input';
+    el.dataset.prop = key;
+    if (opts.multiline) el.rows = opts.rows || 4;
+    if (opts.min !== undefined) el.min = opts.min;
+    if (opts.max !== undefined) el.max = opts.max;
+    if (opts.step !== undefined) el.step = opts.step;
+    if (opts.placeholder) el.placeholder = opts.placeholder;
+    if (opts.spellcheck === false) el.spellcheck = false;
+    el.value = value;
+    var commit = function () {
+      var ok = setProp(key, el.value);
+      refresh();
+      if (!ok) el.focus();
+    };
+    el.addEventListener('change', commit);
+    return el;
+  }
+
+  function makeCheckControl(key, checked) {
+    var el = document.createElement('input');
+    el.type = 'checkbox';
+    el.className = 'prop-check';
+    el.checked = !!checked;
+    el.dataset.prop = key;
+    el.addEventListener('change', function () {
+      setProp(key, el.checked ? 'true' : 'false');
+      refresh();
+    });
+    return el;
+  }
+
+  function makeDocTextControl(key, value, opts) {
+    opts = opts || {};
+    var el = document.createElement(opts.multiline ? 'textarea' : 'input');
+    if (!opts.multiline) el.type = opts.type || 'text';
+    el.className = 'prop-input';
+    el.dataset.docProp = key;
+    if (opts.min !== undefined) el.min = opts.min;
+    if (opts.max !== undefined) el.max = opts.max;
+    if (opts.placeholder) el.placeholder = opts.placeholder;
+    if (opts.spellcheck === false) el.spellcheck = false;
+    el.value = value;
+    el.addEventListener('change', function () {
+      setDocProp(key, el.value);
+      refresh();
+    });
+    return el;
+  }
+
+  function makeDocCheckControl(key, checked) {
+    var el = document.createElement('input');
+    el.type = 'checkbox';
+    el.className = 'prop-check';
+    el.checked = !!checked;
+    el.dataset.docProp = key;
+    el.addEventListener('change', function () {
+      setDocProp(key, el.checked ? 'true' : 'false');
+      refresh();
+    });
+    return el;
+  }
+
+  function headerFor(selected) {
+    var header = document.createElement('div');
+    header.className = 'prop-object-header';
+    var badge = document.createElement('div');
+    badge.className = 'prop-object-badge ' + (selected ? badgeClassForTag(selected.tag) : 'doc');
+    badge.textContent = selected ? badgeForTag(selected.tag) : 'DOC';
+    var text = document.createElement('div');
+    text.className = 'prop-object-text';
+    var name = document.createElement('div');
+    name.className = 'prop-object-name';
+    name.textContent = selected ? selected.label : 'Document';
+    var cls = document.createElement('div');
+    cls.className = 'prop-object-class';
+    cls.textContent = selected ? selected.className : (state.rootTag || 'mx:Application');
+    text.appendChild(name);
+    text.appendChild(cls);
+    header.appendChild(badge);
+    header.appendChild(text);
+    return header;
+  }
+
+  function renderProperties() {
+    var body = $('propertyBody');
+    body.innerHTML = '';
+    $('propsTitle').textContent = state.selected ? 'Properties' : 'Document';
+    if (!state.selected) {
+      body.appendChild(headerFor(null));
+      body.appendChild(makeSection('Canvas'));
+      var grid = document.createElement('div');
+      grid.className = 'prop-grid';
+      makeRow(grid, 'Root Tag', makeDocTextControl('rootTag', state.rootTag || 'mx:Application', { spellcheck: false, placeholder: 'mx:Application, mx:Panel, mx:TitleWindow' }));
+      makeRow(grid, 'Width', makeDocTextControl('width', formatNum(state.width), { type: 'number', min: 320, max: 1400 }));
+      makeRow(grid, 'Height', makeDocTextControl('height', formatNum(state.height), { type: 'number', min: 240, max: 1000 }));
+      makeRow(grid, 'Background', makeColorControl(state.background, 'background', true));
+      makeRow(grid, 'Grid Size', makeDocTextControl('gridSize', formatNum(state.gridSize), { type: 'number', min: 2, max: 64 }));
+      makeRow(grid, 'Show Grid', makeDocCheckControl('showGrid', state.showGrid));
+      makeRow(grid, 'Snap to Grid', makeDocCheckControl('snapToGrid', state.snapToGrid));
+      body.appendChild(grid);
+      var hint = document.createElement('div');
+      hint.className = 'prop-hint';
+      hint.innerHTML = '<b>No component selected.</b><br>Select a component on the canvas or in the Document Outline, or drag a component from the Toolbox onto the design surface.<br>Root Tag defaults to mx:Application and can be changed to another catalog root. Component Width/Height accept pixels or percentages (for example, 120 or 50%). Top-level components are placed directly under the document root without an automatic Canvas wrapper.';
+      body.appendChild(hint);
+      return;
+    }
+
+    var s = state.selected;
+    body.appendChild(headerFor(s));
+
+    // Layout
+    body.appendChild(makeSection('Layout'));
+    var layout = document.createElement('div');
+    layout.className = 'prop-grid';
+    makeRow(layout, 'ID', makeTextControl('id', s.id, { spellcheck: false }));
+    makeRow(layout, 'X', makeTextControl('x', formatNum(s.x), { type: 'number' }));
+    makeRow(layout, 'Y', makeTextControl('y', formatNum(s.y), { type: 'number' }));
+    makeRow(layout, 'Width', makeTextControl('width', formatSize(s, 'width'), { spellcheck: false, placeholder: 'px or %' }));
+    makeRow(layout, 'Height', makeTextControl('height', formatSize(s, 'height'), { spellcheck: false, placeholder: 'px or %' }));
+    body.appendChild(layout);
+
+    // Content / behavior
+    var hasBehavior = true;
+    body.appendChild(makeSection('Behavior'));
+    var behavior = document.createElement('div');
+    behavior.className = 'prop-grid';
+    makeRow(behavior, 'Visible', makeCheckControl('visible', s.visible));
+    makeRow(behavior, 'Enabled', makeCheckControl('enabled', s.enabled));
+    if (s.supportsSelected) {
+      makeRow(behavior, 'Selected', makeCheckControl('selected', s.selected));
+    }
+    body.appendChild(behavior);
+
+    if (s.supportsText || s.supportsPrompt || s.supportsFontSize || s.supportsItems) {
+      body.appendChild(makeSection('Content'));
+      var content = document.createElement('div');
+      content.className = 'prop-grid';
+      if (s.supportsText) {
+        var isArea = s.tag === 'mx:TextArea' || s.tag === 'flexlib:PromptingTextArea';
+        var textControl = makeTextControl('text', s.text, {
+          multiline: isArea,
+          rows: 3,
+          placeholder: s.textLabel
+        });
+        makeRow(content, s.textLabel || 'Text', textControl);
+      }
+      if (s.supportsPrompt) {
+        makeRow(content, s.promptLabel || 'Prompt', makeTextControl('prompt', s.prompt, {
+          spellcheck: false,
+          placeholder: s.promptLabel || 'Prompt'
+        }));
+      }
+      if (s.supportsFontSize) {
+        makeRow(content, 'Font Size', makeTextControl('fontSize', formatNum(s.fontSize), {
+          type: 'number', min: 6, max: 96
+        }));
+      }
+      if (s.supportsItems) {
+        var itemsArea = document.createElement('textarea');
+        itemsArea.className = 'prop-input';
+        itemsArea.dataset.prop = 'items';
+        itemsArea.rows = 4;
+        itemsArea.spellcheck = false;
+        itemsArea.title = 'One item per line';
+        itemsArea.value = (s.items || []).join('\n');
+        itemsArea.addEventListener('change', function () {
+          setProp('items', itemsArea.value);
+          refresh();
+        });
+        makeRow(content, s.itemsLabel || 'Items', itemsArea);
+        if (s.supportsSelectedIndex) {
+          makeRow(content, 'Selected Index', makeTextControl('selectedIndex', String(s.selectedIndex), {
+            type: 'number', min: -1, max: Math.max(0, (s.items || []).length - 1)
+          }));
+        }
+      }
+      body.appendChild(content);
+    }
+
+    if (s.supportsRange || s.supportsColor) {
+      body.appendChild(makeSection('Value'));
+      var valueGrid = document.createElement('div');
+      valueGrid.className = 'prop-grid';
+      if (s.supportsRange) {
+        makeRow(valueGrid, 'Minimum', makeTextControl('minimum', formatNum(s.minimum), { type: 'number', step: 'any' }));
+        makeRow(valueGrid, 'Maximum', makeTextControl('maximum', formatNum(s.maximum), { type: 'number', step: 'any' }));
+        makeRow(valueGrid, 'Value', makeTextControl('value', formatNum(s.value), { type: 'number', step: 'any' }));
+        makeRow(valueGrid, 'Step Size', makeTextControl('stepSize', formatNum(s.stepSize), { type: 'number', step: 'any', min: 0.001 }));
+      }
+      if (s.supportsColor) {
+        makeRow(valueGrid, 'Color', makeColorControl(s.color, 'color', false));
+      }
+      body.appendChild(valueGrid);
+    }
+
+    // Read-only summary
+    body.appendChild(makeSection('Component'));
+    var meta = document.createElement('div');
+    meta.className = 'prop-grid';
+    var readonly = document.createElement('div');
+    readonly.className = 'prop-readonly';
+    readonly.textContent = s.tag + '  (' + s.className + ')';
+    makeRow(meta, 'Tag', readonly);
+    body.appendChild(meta);
+  }
+
+  function syncProperties() {
+    if (!state.selected) {
+      var docKeys = ['rootTag', 'width', 'height', 'background', 'gridSize', 'showGrid', 'snapToGrid'];
+      docKeys.forEach(function (key) {
+        var val = state[key];
+        var els = $('propertyBody').querySelectorAll('[data-doc-prop="' + key + '"]');
+        els.forEach(function (el) {
+          if (document.activeElement === el) return;
+          if (el.type === 'checkbox') el.checked = !!val;
+          else if (el.type === 'number' || key === 'width' || key === 'height' || key === 'gridSize') el.value = formatNum(val);
+          else el.value = String(val);
+        });
+      });
+      return;
+    }
+    var s = state.selected;
+    var values = {
+      id: s.id,
+      x: formatNum(s.x),
+      y: formatNum(s.y),
+      width: formatSize(s, 'width'),
+      height: formatSize(s, 'height'),
+      text: s.text,
+      prompt: s.prompt,
+      fontSize: formatNum(s.fontSize),
+      items: (s.items || []).join('\n'),
+      selectedIndex: String(s.selectedIndex),
+      minimum: formatNum(s.minimum),
+      maximum: formatNum(s.maximum),
+      value: formatNum(s.value),
+      stepSize: formatNum(s.stepSize),
+      color: s.color,
+      visible: s.visible,
+      enabled: s.enabled,
+      selected: s.selected
+    };
+    Object.keys(values).forEach(function (key) {
+      var val = values[key];
+      var els = $('propertyBody').querySelectorAll('[data-prop="' + key + '"]');
+      els.forEach(function (el) {
+        if (document.activeElement === el) return;
+        if (el.type === 'checkbox') el.checked = !!val;
+        else el.value = String(val);
+      });
+    });
+  }
+
+  // ------------------------------------------------------------------
+  // main refresh
+  // ------------------------------------------------------------------
+  function refresh() {
+    if (!ex) return;
+    var stateText = readOut(ex.rf_designer_state_build, ex.rf_designer_state_len);
+    state = JSON.parse(stateText);
+    renderFrame();
+    drawOverlay();
+    updateOutline();
+    updateChrome();
+    if (!canvasPointerActive) syncDirtyFlag();
+    if (activeTab === 'mxml' && !mxmlDirty) refreshMxmlText();
+    if (activeTab === 'rust') refreshRustText();
+    var selKey = (state.rootTag || '') + '|' + (state.selected ? (state.selectedIndex + ':' + state.selected.id + ':' + state.selected.tag) : 'none');
+    if (selKey !== lastSelectionKey) {
+      lastSelectionKey = selKey;
+      renderProperties();
+    } else {
+      syncProperties();
+    }
+    updateMxmlError();
+    updateFileChrome();
+    if (isVsCode) scheduleVsCodeChange();
+  }
+
+  // ------------------------------------------------------------------
+  // pointer interaction on stage
+  // ------------------------------------------------------------------
+  function stagePointFromClient(clientX, clientY) {
+    var rect = stageCanvas.getBoundingClientRect();
+    var scaleX = rect.width > 0 ? stageCanvas.width / rect.width : 1;
+    var scaleY = rect.height > 0 ? stageCanvas.height / rect.height : 1;
+    return {
+      x: (clientX - rect.left) * scaleX,
+      y: (clientY - rect.top) * scaleY
+    };
+  }
+
+  function isPointOverStage(clientX, clientY) {
+    if (activeTab !== 'designer') return false;
+    var rect = stageCanvas.getBoundingClientRect();
+    return clientX >= rect.left && clientX <= rect.right &&
+           clientY >= rect.top && clientY <= rect.bottom;
+  }
+
+  function handlePositions(s) {
+    return [
+      ['nw', s.x, s.y], ['n', s.x + s.width / 2, s.y], ['ne', s.x + s.width, s.y],
+      ['e', s.x + s.width, s.y + s.height / 2], ['se', s.x + s.width, s.y + s.height],
+      ['s', s.x + s.width / 2, s.y + s.height], ['sw', s.x, s.y + s.height], ['w', s.x, s.y + s.height / 2]
+    ];
+  }
+
+  function cursorForHandle(handle) {
+    if (handle === 'n' || handle === 's') return 'ns-resize';
+    if (handle === 'e' || handle === 'w') return 'ew-resize';
+    if (handle === 'ne' || handle === 'sw') return 'nesw-resize';
+    return 'nwse-resize';
+  }
+
+  function hitHandleAt(px, py) {
+    if (!state || !state.selected) return null;
+    var s = state.selected;
+    var pos = handlePositions(s);
+    var R = 7;
+    // corners first, then edges (matches wasm hit_handle order)
+    var order = [0, 2, 4, 6, 1, 3, 5, 7];
+    for (var k = 0; k < order.length; k++) {
+      var p = pos[order[k]];
+      if (Math.abs(px - p[1]) <= R && Math.abs(py - p[2]) <= R) return p[0];
+    }
+    return null;
+  }
+
+  function updatePointerCursor(ev) {
+    if (!state || activeTab !== 'designer') { overlayCanvas.style.cursor = 'default'; return; }
+    if (state.drag) {
+      if (state.drag.kind === 'resize' && state.drag.handle) {
+        overlayCanvas.style.cursor = cursorForHandle(state.drag.handle);
+      } else {
+        overlayCanvas.style.cursor = 'move';
+      }
+      return;
+    }
+    var p = stagePointFromClient(ev.clientX, ev.clientY);
+    var h = hitHandleAt(p.x, p.y);
+    if (h) { overlayCanvas.style.cursor = cursorForHandle(h); return; }
+    if (arcHitWidget(p.x, p.y)) {
+      overlayCanvas.style.cursor = (state.selected && p.x >= state.selected.x && p.x <= state.selected.x + state.selected.width &&
+        p.y >= state.selected.y && p.y <= state.selected.y + state.selected.height) ? 'move' : 'pointer';
+    } else {
+      overlayCanvas.style.cursor = armedTag ? 'copy' : 'default';
+    }
+  }
+
+  function arcHitWidget(x, y) {
+    if (!state) return false;
+    for (var i = state.widgets.length - 1; i >= 0; i--) {
+      var w = state.widgets[i];
+      if (!w.visible) continue;
+      if (x >= w.x && x <= w.x + w.width && y >= w.y && y <= w.y + w.height) return true;
+    }
+    return false;
+  }
+
+  overlayCanvas.addEventListener('pointerdown', function (ev) {
+    if (ev.button !== 0 || activeTab !== 'designer') return;
+    ev.preventDefault();
+    overlayCanvas.focus({ preventScroll: true });
+    var p = stagePointFromClient(ev.clientX, ev.clientY);
+    if (armedTag) {
+      var tag = armedTag;
+      armedTag = null;
+      updateToolboxArmed();
+      dropTagAt(tag, p.x, p.y);
+      refresh();
+      return;
+    }
+    try { overlayCanvas.setPointerCapture(ev.pointerId); } catch (e) {}
+    canvasPointerActive = true;
+    ex.rf_designer_pointer_down(p.x, p.y);
+    refresh();
+    updatePointerCursor(ev);
+  });
+
+  overlayCanvas.addEventListener('pointermove', function (ev) {
+    if (activeTab !== 'designer') return;
+    if (canvasPointerActive) {
+      var p = stagePointFromClient(ev.clientX, ev.clientY);
+      ex.rf_designer_pointer_move(p.x, p.y);
+      refresh();
+      updatePointerCursor(ev);
+      return;
+    }
+    updatePointerCursor(ev);
+  });
+
+  function endCanvasPointer(ev) {
+    if (!canvasPointerActive) return;
+    canvasPointerActive = false;
+    var p = stagePointFromClient(ev.clientX, ev.clientY);
+    ex.rf_designer_pointer_up(p.x, p.y);
+    try { overlayCanvas.releasePointerCapture(ev.pointerId); } catch (e) {}
+    refresh();
+    updatePointerCursor(ev);
+  }
+  overlayCanvas.addEventListener('pointerup', endCanvasPointer);
+  overlayCanvas.addEventListener('pointercancel', endCanvasPointer);
+
+  // ------------------------------------------------------------------
+  // toolbox pointer drag / arm / double click
+  // ------------------------------------------------------------------
+  function updateToolboxArmed() {
+    $('toolbox').querySelectorAll('.tool-item').forEach(function (item) {
+      item.classList.toggle('armed', armedTag !== null && item.dataset.tag === armedTag);
+    });
+    if (state) updateChrome();
+  }
+
+  function showGhost(tag, label, x, y) {
+    var ghost = $('toolDragGhost');
+    ghost.innerHTML = '';
+    var badge = document.createElement('span');
+    badge.className = 'tool-badge ' + badgeClassForTag(tag);
+    badge.textContent = badgeForTag(tag);
+    var text = document.createElement('span');
+    text.textContent = label;
+    ghost.appendChild(badge);
+    ghost.appendChild(text);
+    ghost.style.left = x + 'px';
+    ghost.style.top = y + 'px';
+    ghost.classList.remove('hidden');
+  }
+  function hideGhost() { $('toolDragGhost').classList.add('hidden'); }
+
+  $('toolbox').addEventListener('pointerdown', function (ev) {
+    if (ev.button !== 0) return;
+    var item = ev.target.closest('.tool-item');
+    if (!item) return;
+    ev.preventDefault();
+    toolDrag = {
+      tag: item.dataset.tag,
+      label: item.dataset.label,
+      startX: ev.clientX,
+      startY: ev.clientY,
+      dragging: false,
+      item: item,
+      pointerId: ev.pointerId
+    };
+  });
+
+  window.addEventListener('pointermove', function (ev) {
+    if (!toolDrag) return;
+    var dx = ev.clientX - toolDrag.startX;
+    var dy = ev.clientY - toolDrag.startY;
+    if (!toolDrag.dragging && Math.sqrt(dx * dx + dy * dy) > 4) {
+      toolDrag.dragging = true;
+      toolDrag.item.classList.add('dragging');
+      showGhost(toolDrag.tag, toolDrag.label, ev.clientX, ev.clientY);
+    }
+    if (toolDrag.dragging) {
+      showGhost(toolDrag.tag, toolDrag.label, ev.clientX, ev.clientY);
+      var over = isPointOverStage(ev.clientX, ev.clientY);
+      $('stageWrap').classList.toggle('drop-target', over);
+      ev.preventDefault();
+    }
+  });
+
+  window.addEventListener('pointerup', function (ev) {
+    if (!toolDrag) return;
+    var d = toolDrag;
+    toolDrag = null;
+    hideGhost();
+    d.item.classList.remove('dragging');
+    $('stageWrap').classList.remove('drop-target');
+    if (d.dragging) {
+      if (isPointOverStage(ev.clientX, ev.clientY)) {
+        var p = stagePointFromClient(ev.clientX, ev.clientY);
+        dropTagAt(d.tag, p.x, p.y);
+        armedTag = null;
+        updateToolboxArmed();
+        refresh();
+      }
+      return;
+    }
+    // simple click: arm tool for click-to-place; double click separately adds centered
+    armedTag = (armedTag === d.tag) ? null : d.tag;
+    updateToolboxArmed();
+  });
+
+  window.addEventListener('pointercancel', function () {
+    if (toolDrag) {
+      toolDrag.item.classList.remove('dragging');
+      toolDrag = null;
+    }
+    hideGhost();
+    $('stageWrap').classList.remove('drop-target');
+  });
+
+  function toggleToolGroup(group) {
+    if (!group) return;
+    var cat = group.dataset.category || '';
+    collapsedToolGroups[cat] = !collapsedToolGroups[cat];
+    filterToolbox();
+  }
+
+  $('toolbox').addEventListener('click', function (ev) {
+    var header = ev.target.closest('.tool-group-header');
+    if (!header) return;
+    toggleToolGroup(header.closest('.tool-group'));
+  });
+
+  $('toolbox').addEventListener('dblclick', function (ev) {
+    var item = ev.target.closest('.tool-item');
+    if (!item || !state) return;
+    var tag = item.dataset.tag;
+    var dx = ((state.widgets.length % 5) - 2) * 12;
+    var dy = ((Math.floor(state.widgets.length / 5) % 5) - 2) * 12;
+    dropTagAt(tag, Math.round(state.width / 2 + dx), Math.round(state.height / 2 + dy));
+    armedTag = null;
+    updateToolboxArmed();
+    refresh();
+  });
+
+  $('toolbox').addEventListener('keydown', function (ev) {
+    if (ev.key !== 'Enter' && ev.key !== ' ') return;
+    var header = ev.target.closest('.tool-group-header');
+    if (header) {
+      ev.preventDefault();
+      toggleToolGroup(header.closest('.tool-group'));
+      return;
+    }
+    var item = ev.target.closest('.tool-item');
+    if (!item || !state) return;
+    ev.preventDefault();
+    var dx = ((state.widgets.length % 5) - 2) * 12;
+    var dy = ((Math.floor(state.widgets.length / 5) % 5) - 2) * 12;
+    dropTagAt(item.dataset.tag, Math.round(state.width / 2 + dx), Math.round(state.height / 2 + dy));
+    armedTag = null;
+    updateToolboxArmed();
+    refresh();
+  });
+
+  $('toolboxFilter').addEventListener('input', filterToolbox);
+
+  $('outlineList').addEventListener('click', function (ev) {
+    var row = ev.target.closest('.outline-item');
+    if (!row) return;
+    var idx = parseInt(row.dataset.index, 10);
+    armedTag = null;
+    updateToolboxArmed();
+    ex.rf_designer_select(idx);
+    refresh();
+  });
+
+  $('projectSelect').addEventListener('change', async function () {
+    var id = parseInt($('projectSelect').value, 10);
+    if (!id) return;
+    if (fileDirty && !confirm('Discard unsaved changes in ' + (currentFilePath || 'the current file') + '?')) {
+      renderProjectSelect();
+      return;
+    }
+    await openProject(id, { skipConfirm: true });
+  });
+  $('btnNewProject').addEventListener('click', openNewProjectModal);
+  $('btnRenameProject').addEventListener('click', openRenameProjectModal);
+  $('btnDeleteProject').addEventListener('click', deleteCurrentProject);
+  $('btnExportProject').addEventListener('click', exportCurrentProject);
+  $('btnNewFile').addEventListener('click', openNewFileModal);
+  $('btnSaveFile').addEventListener('click', function () { saveCurrentFile(); });
+  $('btnSave').addEventListener('click', function () { saveCurrentFile(); });
+  $('btnDeleteFile').addEventListener('click', deleteCurrentFile);
+
+  $('fileTree').addEventListener('click', function (ev) {
+    var dirRow = ev.target.closest('.file-dir-row');
+    if (dirRow) {
+      var key = dirRow.dataset.dirKey;
+      if (key) {
+        folderCollapsed[key] = !folderCollapsed[key];
+        renderFileTree();
+      }
+      return;
+    }
+    var fileRow = ev.target.closest('.file-row');
+    if (fileRow && fileRow.dataset.path) {
+      openFile(fileRow.dataset.path);
+    }
+  });
+
+  // ------------------------------------------------------------------
+  // toolbar / tabs / mxml
+  // ------------------------------------------------------------------
+  $('btnNewDemo').addEventListener('click', function () {
+    armedTag = null; updateToolboxArmed();
+    ex.rf_designer_new();
+    mxmlDirty = false; mxmlApplyError = null;
+    refresh();
+    if (activeTab === 'mxml') refreshMxmlText();
+  });
+  $('btnNewEmpty').addEventListener('click', function () {
+    armedTag = null; updateToolboxArmed();
+    ex.rf_designer_new_empty();
+    mxmlDirty = false; mxmlApplyError = null;
+    refresh();
+    if (activeTab === 'mxml') refreshMxmlText();
+  });
+  $('btnUndo').addEventListener('click', function () {
+    ex.rf_designer_undo();
+    mxmlApplyError = null;
+    refresh();
+  });
+  $('btnRedo').addEventListener('click', function () {
+    ex.rf_designer_redo();
+    mxmlApplyError = null;
+    refresh();
+  });
+  $('btnDelete').addEventListener('click', function () {
+    ex.rf_designer_delete();
+    refresh();
+  });
+  $('btnDuplicate').addEventListener('click', function () {
+    ex.rf_designer_duplicate();
+    refresh();
+  });
+
+  function switchTab(name) {
+    activeTab = name;
+    var isDesigner = name === 'designer';
+    var isMxml = name === 'mxml';
+    var isRust = name === 'rust';
+    $('tabDesigner').classList.toggle('active', isDesigner);
+    $('tabDesigner').setAttribute('aria-selected', isDesigner ? 'true' : 'false');
+    $('tabMxml').classList.toggle('active', isMxml);
+    $('tabMxml').setAttribute('aria-selected', isMxml ? 'true' : 'false');
+    $('tabRust').classList.toggle('active', isRust);
+    $('tabRust').setAttribute('aria-selected', isRust ? 'true' : 'false');
+    $('panelDesigner').classList.toggle('hidden', !isDesigner);
+    $('panelMxml').classList.toggle('hidden', !isMxml);
+    $('panelRust').classList.toggle('hidden', !isRust);
+    if (isMxml) {
+      if (!mxmlDirty) refreshMxmlText();
+      updateMxmlError();
+      $('mxmlDirtyBadge').classList.toggle('hidden', !mxmlDirty);
+    } else if (isRust) {
+      refreshRustText();
+    } else if (state) {
+      refresh();
+    }
+  }
+  $('tabDesigner').addEventListener('click', function () {
+    armedTag = null; updateToolboxArmed();
+    switchTab('designer');
+  });
+  $('tabMxml').addEventListener('click', function () {
+    switchTab('mxml');
+  });
+  $('tabRust').addEventListener('click', function () {
+    switchTab('rust');
+  });
+  $('btnSyncCode').addEventListener('click', syncCode);
+  $('btnCopyRust').addEventListener('click', copyRustCode);
+
+  $('mxmlEditor').addEventListener('input', function () {
+    mxmlDirty = true;
+    $('mxmlDirtyBadge').classList.remove('hidden');
+    mxmlApplyError = null;
+    updateMxmlError();
+    setFileDirty(true);
+  });
+
+  $('btnApplyMxml').addEventListener('click', function () {
+    applyEditorToDesigner(true);
+  });
+
+  $('btnRevertMxml').addEventListener('click', function () {
+    mxmlDirty = false;
+    mxmlApplyError = null;
+    ex.rf_designer_clear_error();
+    refreshMxmlText();
+    updateMxmlError();
+    refresh();
+  });
+
+  // ------------------------------------------------------------------
+  // keyboard shortcuts
+  // ------------------------------------------------------------------
+  window.addEventListener('keydown', function (ev) {
+    if (!$('modalOverlay').classList.contains('hidden')) {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        closeModal();
+      }
+      return;
+    }
+    var keyLower = (ev.key || '').toLowerCase();
+    if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && keyLower === 's') {
+      ev.preventDefault();
+      saveCurrentFile();
+      return;
+    }
+    if (activeTab !== 'designer' || !ex) return;
+    var tag = ev.target && ev.target.tagName ? ev.target.tagName.toUpperCase() : '';
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (ev.ctrlKey || ev.metaKey) {
+      if (ev.altKey) return;
+      var k = ev.key.toLowerCase();
+      if (k === 'z') {
+        ev.preventDefault();
+        if (ev.shiftKey) ex.rf_designer_redo(); else ex.rf_designer_undo();
+        refresh();
+        return;
+      }
+      if (k === 'y') {
+        ev.preventDefault();
+        ex.rf_designer_redo();
+        refresh();
+        return;
+      }
+      if (k === 'd') {
+        ev.preventDefault();
+        ex.rf_designer_duplicate();
+        refresh();
+        return;
+      }
+      return;
+    }
+    if (ev.key === 'Delete' || ev.key === 'Backspace') {
+      ev.preventDefault();
+      ex.rf_designer_delete();
+      refresh();
+      return;
+    }
+    if (ev.key === 'Escape') {
+      armedTag = null;
+      updateToolboxArmed();
+      ex.rf_designer_select(-1);
+      refresh();
+      return;
+    }
+    var step = state && state.snapToGrid ? Math.max(1, state.gridSize) : 1;
+    if (ev.shiftKey) step = state && state.snapToGrid ? Math.max(1, state.gridSize) : 1;
+    var dx = 0, dy = 0;
+    if (ev.key === 'ArrowLeft') dx = -step;
+    else if (ev.key === 'ArrowRight') dx = step;
+    else if (ev.key === 'ArrowUp') dy = -step;
+    else if (ev.key === 'ArrowDown') dy = step;
+    else return;
+    if (!state || state.selectedIndex === null) return;
+    ev.preventDefault();
+    ex.rf_designer_nudge(dx, dy);
+    refresh();
+  });
+
+  // ------------------------------------------------------------------
+  // boot
+  // ------------------------------------------------------------------
+  async function boot() {
+    try {
+      var url = window.__RF_WASM_URI__ ? String(window.__RF_WASM_URI__) : new URL('flex_designer.wasm', location.href).href;
+      var resp = await fetch(url, { cache: 'no-store' });
+      if (!resp.ok) throw new Error('HTTP ' + resp.status + ' loading ' + url);
+      var bytes = await resp.arrayBuffer();
+      var result = await WebAssembly.instantiate(bytes, {});
+      var instance = result.instance || result;
+      ex = instance.exports;
+      memory = ex.memory;
+      if (!memory) throw new Error('wasm memory export missing');
+      catalog = JSON.parse(readOut(ex.rf_designer_catalog_build, ex.rf_designer_catalog_len));
+      buildToolbox();
+      var dot = $('wasmDot');
+      dot.classList.add('ready');
+      $('wasmBadge').textContent = 'wasm ready · ' + catalog.length + ' components';
+      refresh();
+      if (isVsCode) initVsCode(); else initProjects();
+    } catch (err) {
+      console.error(err);
+      var dot = $('wasmDot');
+      dot.classList.add('error');
+      $('wasmBadge').textContent = 'wasm load failed';
+      $('statusMessage').textContent = 'Error: ' + (err && err.message ? err.message : String(err));
+      $('statusError').textContent = 'Use a local HTTP server (file:// cannot fetch wasm).';
+    }
+  }
+
+  initOutlineSplitter();
+  boot();
+})();
+</script>
+</body>
+</html>

@@ -107,13 +107,14 @@ pub struct BmInfo {
 }
 
 impl BmInfo {
+    /// 返回 (打包的 R/B, G, 原始 alpha)。透明 PNG 与 DefineBitsLossless2 依赖 alpha。
     #[inline]
-    pub fn get_pixel(&self, x: i32, y: i32) -> (u32, u32) {
+    pub fn get_pixel_alpha(&self, x: i32, y: i32) -> (u32, u32, u8) {
         let bm = &self.bitmap;
         let w = bm.width as i32;
         let h = bm.height as i32;
         if w <= 0 || h <= 0 {
-            return (0, 0);
+            return (0, 0, 0);
         }
         let clip = self.bits_style == 0x41 || self.bits_style == 0x43;
         let (px, py) = if clip {
@@ -122,10 +123,17 @@ impl BmInfo {
             (x.rem_euclid(w) as usize, y.rem_euclid(h) as usize)
         };
         let argb = bm.pixels[py * bm.width + px];
+        let a = ((argb >> 24) & 0xFF) as u8;
         let r = (argb >> 16) & 0xFF;
         let g = (argb >> 8) & 0xFF;
         let b = argb & 0xFF;
-        ((r << 16) | b, g)
+        ((r << 16) | b, g, a)
+    }
+
+    #[inline]
+    pub fn get_pixel(&self, x: i32, y: i32) -> (u32, u32) {
+        let (p1, p2, _) = self.get_pixel_alpha(x, y);
+        (p1, p2)
     }
 }
 
@@ -261,13 +269,26 @@ pub struct ObjectCache {
     /// by the GPU renderer to tessellate strokes without reconstructing them
     /// from the scanline edge list.
     pub strokes: Vec<StrokeOutline>,
+    /// Optional `(xmin, ymin, xmax, ymax)` clip in this cache's coordinate
+    /// units. Currently
+    /// used for custom text so the complete glyph layout can be rendered while
+    /// the final pixels are restricted to the component viewport.
+    pub clip_rect: Option<(f32, f32, f32, f32)>,
     order: u32,
     next_contour: u32,
 }
 
 impl ObjectCache {
     pub fn new() -> Self {
-        Self { is_text: false, edges: Vec::new(), colors: Vec::new(), strokes: Vec::new(), order: 0, next_contour: 0 }
+        Self {
+            is_text: false,
+            edges: Vec::new(),
+            colors: Vec::new(),
+            strokes: Vec::new(),
+            clip_rect: None,
+            order: 0,
+            next_contour: 0,
+        }
     }
     #[inline]
     pub fn next_order(&mut self) -> u32 {
@@ -442,7 +463,7 @@ impl<'a, 'b> GeometryBuilder<'a, 'b> {
         self.cache.colors.push(ColorDef {
             argb: 0,
             color_type: 2,
-            transparent: false,
+            transparent: true,
             sa: 255,
             pat1: 0,
             pat2: 0,

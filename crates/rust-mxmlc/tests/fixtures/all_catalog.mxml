@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="utf-8"?>
+<mx:Application xmlns:mx="http://www.adobe.com/2006/mxml" xmlns:flexlib="http://flexlib.googlecode.com/2009/mxml" width="800" height="600" backgroundColor="#ffffff">
+  <mx:Canvas id="designSurface" width="100%" height="100%">
+    <flexlib:CanvasButton id="c0" x="0" y="0" width="140" height="72"/>
+    <flexlib:PromptingTextInput id="c1" x="76" y="0" width="140" height="72"/>
+    <flexlib:PromptingTextArea id="c2" x="152" y="0" width="140" height="72"/>
+    <flexlib:HSlider id="c3" x="228" y="0" width="140" height="72"/>
+    <flexlib:VSlider id="c4" x="304" y="0" width="140" height="72"/>
+    <flexlib:Highlighter id="c5" x="380" y="0" width="140" height="72"/>
+    <flexlib:TreeGrid id="c6" x="456" y="0" width="140" height="72">
+      <mx:columns>
+        <mx:DataGridColumn headerText="Name" dataField="name"/>
+        <mx:DataGridColumn headerText="Value" dataField="value"/>
+      </mx:columns>
+      <mx:dataProvider>
+        <mx:Object name="Alpha" value="10"/>
+        <mx:Object name="Beta" value="25"/>
+      </mx:dataProvider>
+    </flexlib:TreeGrid>
+    <flexlib:DataGrid id="c7" x="532" y="0" width="140" height="72">
+      <mx:columns>
+        <mx:DataGridColumn headerText="Name" dataField="name"/>
+        <mx:DataGridColumn headerText="Value" dataField="value"/>
+      </mx:columns>
+      <mx:dataProvider>
+        <mx:Object name="Alpha" value="10"/>
+        <mx:Object name="Beta" value="25"/>
+      </mx:dataProvider>
+    </flexlib:DataGrid>
+    <flexlib:IconLoader id="c8" x="608" y="0" width="140" height="72"/>
+    <flexlib:Fire id="c9" x="684" y="0" width="140" height="72"/>
+    <flexlib:Base64Image id="c10" x="0" y="100" width="140" height="72"/>
+    <flexlib:WindowShade id="c11" x="76" y="100" width="140" height="72"/>
+    <flexlib:VAccordion id="c12" x="152" y="100" width="140" height="72">
+      <mx:Object label="One"/>
+      <mx:Object label="Two"/>
+    </flexlib:VAccordion>
+    <flexlib:SuperTabNavigator id="c13" x="228" y="100" width="140" height="72">
+      <flexlib:SuperTab title="One"/>
+      <flexlib:SuperTab title="Two"/>
+    </flexlib:SuperTabNavigator>
+    <flexlib:Docker id="c14" x="304" y="100" width="140" height="72">
+      <flexlib:DockableToolBar label="One"/>
+    </flexlib:Docker>
+    <flexlib:MDIWindow id="c15" x="380" y="100" width="140" height="72"/>
+    <flexlib:HAccordion id="c16" x="456" y="100" width="140" height="72">
+      <mx:Object label="One"/>
+      <mx:Object label="Two"/>
+    </flexlib:HAccordion>
+    <flexlib:MDICanvas id="c17" x="532" y="100" width="140" height="72">
+      <flexlib:MDIWindow title="One"/>
+    </flexlib:MDICanvas>
+    <flexlib:FlowBox id="c18" x="608" y="100" width="140" height="72"/>
+    <flexlib:FlowContainer id="c19" x="684" y="100" width="140" height="72"/>
+    <flexlib:PopUpToolBar id="c20" x="0" y="200" width="140" height="72">
+      <flexlib:DockableToolBar label="One"/>
+    </flexlib:PopUpToolBar>
+    <flexlib:ConvertibleTreeList id="c21" x="76" y="200" width="140" height="72">
+      <mx:Object label="One"/>
+    </flexlib:ConvertibleTreeList>
+    <mx:Button id="c22" x="152" y="200" width="140" height="72"/>
+    <mx:Label id="c23" x="228" y="200" width="140" height="72"/>
+    <mx:Text id="c24" x="304" y="200" width="140" height="72"/>
+    <mx:TextInput id="c25" x="380" y="200" width="140" height="72"/>
+    <mx:TextArea id="c26" x="456" y="200" width="140" height="72"/>
+    <mx:CheckBox id="c27" x="532" y="200" width="140" height="72"/>
+    <mx:RadioButton id="c28" x="608" y="200" width="140" height="72"/>
+    <mx:ComboBox id="c29" x="684" y="200" width="140" height="72"/>
+    <mx:List id="c30" x="0" y="300" width="140" height="72"/>
+    <mx:ToggleButtonBar id="c31" x="76" y="300" width="140" height="72"/>
+    <mx:NumericStepper id="c32" x="152" y="300" width="140" height="72"/>
+    <mx:ColorPicker id="c33" x="228" y="300" width="140" height="72"/>
+    <mx:DataGrid id="c34" x="304" y="300" width="140" height="72">
+      <mx:columns>
+        <mx:DataGridColumn headerText="Name" dataField="name"/>
+        <mx:DataGridColumn headerText="Value" dataField="value"/>
+      </mx:columns>
+      <mx:dataProvider>
+        <mx:Object name="Alpha" value="10"/>
+        <mx:Object name="Beta" value="25"/>
+      </mx:dataProvider>
+    </mx:DataGrid>
+    <mx:Image id="c35" x="380" y="300" width="140" height="72"/>
+    <mx:Chart id="c36" x="456" y="300" width="140" height="72"/>
+    <mx:Legend id="c37" x="532" y="300" width="140" height="72"/>
+    <mx:VRule id="c38" x="608" y="300" width="140" height="72"/>
+    <mx:Spacer id="c39" x="684" y="300" width="140" height="72"/>
+    <mx:Panel id="c40" x="0" y="400" width="140" height="72"/>
+    <mx:TitleWindow id="c41" x="76" y="400" width="140" height="72"/>
+    <mx:VBox id="c42" x="152" y="400" width="140" height="72"/>
+    <mx:HBox id="c43" x="228" y="400" width="140" height="72"/>
+    <mx:Canvas id="c44" x="304" y="400" width="140" height="72"/>
+    <mx:Form id="c45" x="380" y="400" width="140" height="72"/>
+    <mx:FormItem id="c46" x="456" y="400" width="140" height="72"/>
+    <mx:Tile id="c47" x="532" y="400" width="140" height="72"/>
+    <mx:ViewStack id="c48" x="608" y="400" width="140" height="72"/>
+    <mx:Box id="c49" x="684" y="400" width="140" height="72"/>
+    <mx:ApplicationControlBar id="c50" x="0" y="476" width="140" height="72"/>
+  </mx:Canvas>
+</mx:Application>

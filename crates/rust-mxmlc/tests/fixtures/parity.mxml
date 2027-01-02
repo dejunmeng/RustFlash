@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<mx:Application xmlns:mx="http://www.adobe.com/2006/mxml" width="320" height="200" backgroundColor="#f7f9fc">
+  <mx:Canvas id="designSurface" width="100%" height="100%">
+    <mx:Label id="title" x="16" y="12" width="200" height="24" text="Hello" fontSize="12"/>
+    <mx:Button id="ok" x="16" y="48" width="100" height="32" label="OK" fontSize="12"/>
+    <mx:CheckBox id="check" x="16" y="92" width="140" height="24" label="Check" selected="true" fontSize="12"/>
+    <mx:TextInput id="name" x="16" y="128" width="180" height="28" text="abc" prompt="" fontSize="12"/>
+  </mx:Canvas>
+</mx:Application>

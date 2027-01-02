@@ -1,0 +1,11 @@
+[package]
+name = "__APP_NAME__"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "__CRATE_NAME__"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+rustflash-flex = { path = "__RUSTFLASH_FLEX_PATH__" }

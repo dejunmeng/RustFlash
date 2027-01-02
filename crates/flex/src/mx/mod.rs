@@ -1,12 +1,47 @@
 //! MX 最小核心组件层（非 AVM2，直接基于 core::Tree/Component/UiRoot）。
 
+pub mod charts;
 pub mod containers;
 pub mod controls;
 pub mod core;
+pub mod effects;
+pub mod formatters;
+pub mod managers;
+pub mod modules;
+pub mod preloaders;
+pub mod rpc;
+pub mod states;
+pub mod validators;
 
-pub use containers::{Canvas, ControlBar, FlexBox, Form, FormItem, HBox, Panel, Tile, TitleWindow, VBox, ViewStack};
-pub use controls::{Button, Chart, CheckBox, ColorPicker, ComboBox, DataGrid, Image, Label, Legend, List, NumericStepper, RadioButton, Spacer, Text, TextInput, ToggleButtonBar, VRule};
-pub use core::{Application, Container, UIComponent};
+pub use containers::{Accordion, AccordionHeader, ApplicationControlBar, BoxDivider, Canvas, ControlBar, DividedBox, FlexBox, Form, FormHeading, FormItem, Grid, GridItem, GridRow, HDividedBox, HBox, Panel, TabNavigator, Tile, TitleWindow, VBox, VDividedBox, ViewStack};
+pub use charts::{
+    AreaSeries, AxisBase, AxisComponent, AxisPlacement, AxisType, BarSeries, BubbleSeries,
+    CandlestickSeries, CategoryAxis, ColumnSeries, DateTimeAxis, LineSeries,
+    LinearAxis, LogAxis, PieSeries, PlotSeries, SeriesBase,
+};
+pub use controls::{Button, ButtonBar, CalendarDate, Chart, CheckBox, ColorPicker, ComboBox, DataGrid, DateChooser, DateField, HRule, HSlider, Image, Label, Legend, LinkButton, List, LoadState, Menu, MenuBar, MenuItem, NumericStepper, PopUpButton, PopUpMenuButton, ProgressBar, RadioButton, RadioButtonGroup, RichAlign, RichTextEditor, SWFLoader, Slider, Spacer, Text, TextInput, TileDirection, TileList, ToggleButtonBar, ToolBar, Tree, TreeItem, VSlider, VRule, VideoDisplay, VideoState};
+pub use core::{Application, Container, Repeater, ScrollControlBase, UIComponent};
+pub use effects::{apply_sample, Effect, EffectKind, EffectPlayer, EffectSample, Easing, WipeDirection};
+pub use modules::{Module, ModuleLoader, ModuleState};
+pub use preloaders::{DownloadProgressBar, Preloader};
+pub use rpc::{
+    ChannelSet, Fault, HTTPService, HttpMethod, RemoteObject, ResultEvent, ServiceState,
+    WebService,
+};
+pub use formatters::{
+    CurrencyFormatter, DateFormatter, NumberBase, NumberFormatter, PhoneFormatter, Rounding,
+    StringFormatter, ZipCodeFormatter,
+};
+pub use managers::{
+    Cursor, CursorManager, DragAction, DragManager, FocusManager, PopUpEntry, PopUpManager,
+    SystemManager, ToolTipManager,
+};
+pub use states::{OverrideKind, State, StateList, StateOverride, Transition};
+pub use validators::{
+    CardType, CreditCardValidator, CurrencyValidator, DateValidator, EmailValidator,
+    NumberDomain, NumberValidator, PhoneNumberValidator, RegExpValidator,
+    SocialSecurityValidator, StringValidator, ValidationResult, ValidatorBase, ZipCodeValidator,
+};
 
 use crate::core::{ClassRegistry, Component};
 
@@ -32,7 +67,7 @@ pub fn register_mx(reg: &mut ClassRegistry) {
     reg.register("mx.containers.Box", || Box::new(FlexBox { direction: crate::core::BoxDirection::Vertical }));
     reg.register("mx.containers.TitleWindow", || Box::new(TitleWindow::new()));
     reg.register("mx.containers.ControlBar", || Box::new(ControlBar { horizontal: true }));
-    reg.register("mx.containers.ApplicationControlBar", || Box::new(ControlBar { horizontal: false }));
+    reg.register("mx.containers.ApplicationControlBar", || Box::new(ApplicationControlBar::new()));
     reg.register("mx.containers.ViewStack", || Box::new(ViewStack { selected_index: 0 }));
     reg.register("mx.controls.Button", || Box::new(Button::new("")));
     reg.register("mx.containers.Canvas", || Box::new(Canvas::new()));
@@ -54,8 +89,108 @@ pub fn register_mx(reg: &mut ClassRegistry) {
     reg.register("mx.charts.PieChart", || Box::new(Chart::new("mx.charts.PieChart")));
     reg.register("mx.charts.CartesianChart", || Box::new(Chart::new("mx.charts.CartesianChart")));
     reg.register("mx.charts.Legend", || Box::new(Legend::default()));
+    reg.register("mx.charts.Chart", || Box::new(Chart::new("mx.charts.Chart")));
+    reg.register("mx.charts.AreaChart", || Box::new(Chart::new("mx.charts.AreaChart")));
+    reg.register("mx.charts.BarChart", || Box::new(Chart::new("mx.charts.BarChart")));
+    reg.register("mx.charts.BubbleChart", || Box::new(Chart::new("mx.charts.BubbleChart")));
+    reg.register("mx.charts.PlotChart", || Box::new(Chart::new("mx.charts.PlotChart")));
+    reg.register("mx.charts.CandlestickChart", || Box::new(Chart::new("mx.charts.CandlestickChart")));
+    reg.register("mx.charts.HLOCChart", || Box::new(Chart::new("mx.charts.HLOCChart")));
+    reg.register("mx.charts.CategoryAxis", || {
+        Box::new(AxisComponent::axis(CategoryAxis::new().base))
+    });
+    reg.register("mx.charts.LinearAxis", || {
+        Box::new(AxisComponent::axis(LinearAxis::new().base))
+    });
+    reg.register("mx.charts.LogAxis", || {
+        Box::new(AxisComponent::axis(LogAxis::new().base))
+    });
+    reg.register("mx.charts.DateTimeAxis", || {
+        Box::new(AxisComponent::axis(DateTimeAxis::new().base))
+    });
+    reg.register("mx.charts.series.LineSeries", || {
+        Box::new(AxisComponent::series(LineSeries::new().base))
+    });
+    reg.register("mx.charts.series.ColumnSeries", || {
+        Box::new(AxisComponent::series(ColumnSeries::new().base))
+    });
+    reg.register("mx.charts.series.BarSeries", || {
+        Box::new(AxisComponent::series(BarSeries::new().base))
+    });
+    reg.register("mx.charts.series.AreaSeries", || {
+        Box::new(AxisComponent::series(AreaSeries::new().base))
+    });
+    reg.register("mx.charts.series.PieSeries", || {
+        Box::new(AxisComponent::series(PieSeries::new().base))
+    });
+    reg.register("mx.charts.series.PlotSeries", || {
+        Box::new(AxisComponent::series(PlotSeries::new().base))
+    });
+    reg.register("mx.charts.series.BubbleSeries", || {
+        Box::new(AxisComponent::series(BubbleSeries::new().base))
+    });
+    reg.register("mx.charts.series.CandlestickSeries", || {
+        Box::new(AxisComponent::series(CandlestickSeries::new().base))
+    });
+    reg.register("mx.charts.series.HLOCSeries", || {
+        Box::new(AxisComponent::series(CandlestickSeries::hloc().base))
+    });
     reg.register("mx.containers.Tile", || Box::new(Tile::new()));
+    reg.register("mx.controls.HRule", || Box::new(HRule::new()));
+    reg.register("mx.controls.LinkButton", || Box::new(LinkButton::new("")));
+    reg.register("mx.controls.ButtonBar", || Box::new(ButtonBar::new()));
+    reg.register("mx.controls.ProgressBar", || Box::new(ProgressBar::new()));
+    reg.register("mx.controls.Slider", || Box::new(Slider::base(false)));
+    reg.register("mx.controls.HSlider", || Box::new(Slider::h()));
+    reg.register("mx.controls.VSlider", || Box::new(Slider::v()));
+    reg.register("mx.controls.Menu", || Box::new(Menu::new()));
+    reg.register("mx.controls.MenuBar", || Box::new(MenuBar::new()));
+    reg.register("mx.controls.PopUpButton", || Box::new(PopUpButton::new("")));
+    reg.register("mx.controls.PopUpMenuButton", || Box::new(PopUpMenuButton::new()));
+    reg.register("mx.controls.RadioButtonGroup", || Box::new(RadioButtonGroup::new()));
+    reg.register("mx.controls.TileList", || Box::new(TileList::new()));
+    reg.register("mx.controls.Tree", || Box::new(Tree::new()));
+    reg.register("mx.controls.DateChooser", || Box::new(DateChooser::new()));
+    reg.register("mx.controls.DateField", || Box::new(DateField::new()));
+    reg.register("mx.controls.RichTextEditor", || Box::new(RichTextEditor::new()));
+    reg.register("mx.controls.SWFLoader", || Box::new(SWFLoader::new()));
+    reg.register("mx.controls.VideoDisplay", || Box::new(VideoDisplay::new()));
+    reg.register("mx.controls.richTextEditorClasses.ToolBar", || Box::new(ToolBar::new()));
+    reg.register("mx.containers.Accordion", || Box::new(Accordion::new()));
+    reg.register("mx.containers.accordionClasses.AccordionHeader", || Box::new(AccordionHeader::new("")));
+    reg.register("mx.containers.DividedBox", || Box::new(DividedBox::h()));
+    reg.register("mx.containers.HDividedBox", || Box::new(DividedBox::h()));
+    reg.register("mx.containers.VDividedBox", || Box::new(DividedBox::v()));
+    reg.register("mx.containers.dividedBoxClasses.BoxDivider", || Box::new(BoxDivider::default()));
+    reg.register("mx.containers.Grid", || Box::new(Grid::new()));
+    reg.register("mx.containers.GridRow", || Box::new(GridRow::new()));
+    reg.register("mx.containers.GridItem", || Box::new(GridItem::new()));
+    reg.register("mx.containers.FormHeading", || Box::new(FormHeading::new()));
+    reg.register("mx.containers.TabNavigator", || Box::new(TabNavigator::new()));
+    reg.register("mx.core.Repeater", || Box::new(Repeater::new()));
+    reg.register("mx.core.ScrollControlBase", || Box::new(ScrollControlBase::new()));
+    reg.register("mx.managers.PopUpManager", || Box::new(PopUpManager::new()));
+    reg.register("mx.managers.ToolTipManager", || Box::new(ToolTipManager::new()));
+    reg.register("mx.managers.DragManager", || Box::new(DragManager::new()));
+    reg.register("mx.managers.FocusManager", || Box::new(FocusManager::new()));
+    reg.register("mx.managers.CursorManager", || Box::new(CursorManager::new()));
+    reg.register("mx.managers.SystemManager", || Box::new(SystemManager::new()));
+    reg.register("mx.effects.EffectPlayer", || {
+        Box::new(EffectPlayer::new(Effect::fade()))
+    });
+    reg.register("mx.modules.ModuleLoader", || Box::new(ModuleLoader::new()));
+    reg.register("mx.modules.Module", || Box::new(Module::new()));
+    reg.register("mx.rpc.http.HTTPService", || Box::new(HTTPService::new()));
+    reg.register("mx.rpc.http.mxml.HTTPService", || Box::new(HTTPService::mxml()));
+    reg.register("mx.rpc.soap.WebService", || Box::new(WebService::new()));
+    reg.register("mx.rpc.remoting.RemoteObject", || Box::new(RemoteObject::new()));
+    reg.register("mx.preloaders.DownloadProgressBar", || Box::new(DownloadProgressBar::new()));
+    reg.register("mx.preloaders.Preloader", || Box::new(Preloader::new()));
+    reg.register("mx.core.LayoutContainer", || {
+        Box::new(Container::new(crate::core::BoxDirection::Vertical, "mx.core.LayoutContainer"))
+    });
 
+    crate::spark::register_spark(reg);
 }
 
 /// 按类名创建组件（未注册返回 None）。
@@ -77,7 +212,7 @@ pub fn create_mx(name: &str) -> Option<Box<dyn Component>> {
         "mx.containers.Box" => Some(Box::new(FlexBox { direction: crate::core::BoxDirection::Vertical })),
         "mx.containers.TitleWindow" => Some(Box::new(TitleWindow::new())),
         "mx.containers.ControlBar" => Some(Box::new(ControlBar { horizontal: true })),
-        "mx.containers.ApplicationControlBar" => Some(Box::new(ControlBar { horizontal: false })),
+        "mx.containers.ApplicationControlBar" => Some(Box::new(ApplicationControlBar::new())),
         "mx.containers.ViewStack" => Some(Box::new(ViewStack { selected_index: 0 })),
         "mx.controls.Button" => Some(Box::new(Button::new(""))),
         "mx.containers.Canvas" => Some(Box::new(Canvas::new())),
@@ -99,9 +234,99 @@ pub fn create_mx(name: &str) -> Option<Box<dyn Component>> {
         "mx.charts.PieChart" => Some(Box::new(Chart::new("mx.charts.PieChart"))),
         "mx.charts.CartesianChart" => Some(Box::new(Chart::new("mx.charts.CartesianChart"))),
         "mx.charts.Legend" => Some(Box::new(Legend::default())),
+        "mx.charts.Chart" => Some(Box::new(Chart::new("mx.charts.Chart"))),
+        "mx.charts.AreaChart" => Some(Box::new(Chart::new("mx.charts.AreaChart"))),
+        "mx.charts.BarChart" => Some(Box::new(Chart::new("mx.charts.BarChart"))),
+        "mx.charts.BubbleChart" => Some(Box::new(Chart::new("mx.charts.BubbleChart"))),
+        "mx.charts.PlotChart" => Some(Box::new(Chart::new("mx.charts.PlotChart"))),
+        "mx.charts.CandlestickChart" => Some(Box::new(Chart::new("mx.charts.CandlestickChart"))),
+        "mx.charts.HLOCChart" => Some(Box::new(Chart::new("mx.charts.HLOCChart"))),
+        "mx.charts.CategoryAxis" => Some(Box::new(AxisComponent::axis(CategoryAxis::new().base))),
+        "mx.charts.LinearAxis" => Some(Box::new(AxisComponent::axis(LinearAxis::new().base))),
+        "mx.charts.LogAxis" => Some(Box::new(AxisComponent::axis(LogAxis::new().base))),
+        "mx.charts.DateTimeAxis" => Some(Box::new(AxisComponent::axis(DateTimeAxis::new().base))),
+        "mx.charts.series.LineSeries" => {
+            Some(Box::new(AxisComponent::series(LineSeries::new().base)))
+        }
+        "mx.charts.series.ColumnSeries" => {
+            Some(Box::new(AxisComponent::series(ColumnSeries::new().base)))
+        }
+        "mx.charts.series.BarSeries" => {
+            Some(Box::new(AxisComponent::series(BarSeries::new().base)))
+        }
+        "mx.charts.series.AreaSeries" => {
+            Some(Box::new(AxisComponent::series(AreaSeries::new().base)))
+        }
+        "mx.charts.series.PieSeries" => {
+            Some(Box::new(AxisComponent::series(PieSeries::new().base)))
+        }
+        "mx.charts.series.PlotSeries" => {
+            Some(Box::new(AxisComponent::series(PlotSeries::new().base)))
+        }
+        "mx.charts.series.BubbleSeries" => {
+            Some(Box::new(AxisComponent::series(BubbleSeries::new().base)))
+        }
+        "mx.charts.series.CandlestickSeries" => {
+            Some(Box::new(AxisComponent::series(CandlestickSeries::new().base)))
+        }
+        "mx.charts.series.HLOCSeries" => {
+            Some(Box::new(AxisComponent::series(CandlestickSeries::hloc().base)))
+        }
         "mx.containers.Tile" => Some(Box::new(Tile::new())),
+        "mx.controls.HRule" => Some(Box::new(HRule::new())),
+        "mx.controls.LinkButton" => Some(Box::new(LinkButton::new(""))),
+        "mx.controls.ButtonBar" => Some(Box::new(ButtonBar::new())),
+        "mx.controls.ProgressBar" => Some(Box::new(ProgressBar::new())),
+        "mx.controls.Slider" => Some(Box::new(Slider::base(false))),
+        "mx.controls.HSlider" => Some(Box::new(Slider::h())),
+        "mx.controls.VSlider" => Some(Box::new(Slider::v())),
+        "mx.controls.Menu" => Some(Box::new(Menu::new())),
+        "mx.controls.MenuBar" => Some(Box::new(MenuBar::new())),
+        "mx.controls.PopUpButton" => Some(Box::new(PopUpButton::new(""))),
+        "mx.controls.PopUpMenuButton" => Some(Box::new(PopUpMenuButton::new())),
+        "mx.controls.RadioButtonGroup" => Some(Box::new(RadioButtonGroup::new())),
+        "mx.controls.TileList" => Some(Box::new(TileList::new())),
+        "mx.controls.Tree" => Some(Box::new(Tree::new())),
+        "mx.controls.DateChooser" => Some(Box::new(DateChooser::new())),
+        "mx.controls.DateField" => Some(Box::new(DateField::new())),
+        "mx.controls.RichTextEditor" => Some(Box::new(RichTextEditor::new())),
+        "mx.controls.SWFLoader" => Some(Box::new(SWFLoader::new())),
+        "mx.controls.VideoDisplay" => Some(Box::new(VideoDisplay::new())),
+        "mx.controls.richTextEditorClasses.ToolBar" => Some(Box::new(ToolBar::new())),
+        "mx.containers.Accordion" => Some(Box::new(Accordion::new())),
+        "mx.containers.accordionClasses.AccordionHeader" => Some(Box::new(AccordionHeader::new(""))),
+        "mx.containers.DividedBox" => Some(Box::new(DividedBox::h())),
+        "mx.containers.HDividedBox" => Some(Box::new(DividedBox::h())),
+        "mx.containers.VDividedBox" => Some(Box::new(DividedBox::v())),
+        "mx.containers.dividedBoxClasses.BoxDivider" => Some(Box::new(BoxDivider::default())),
+        "mx.containers.Grid" => Some(Box::new(Grid::new())),
+        "mx.containers.GridRow" => Some(Box::new(GridRow::new())),
+        "mx.containers.GridItem" => Some(Box::new(GridItem::new())),
+        "mx.containers.FormHeading" => Some(Box::new(FormHeading::new())),
+        "mx.containers.TabNavigator" => Some(Box::new(TabNavigator::new())),
+        "mx.core.Repeater" => Some(Box::new(Repeater::new())),
+        "mx.core.ScrollControlBase" => Some(Box::new(ScrollControlBase::new())),
+        "mx.managers.PopUpManager" => Some(Box::new(PopUpManager::new())),
+        "mx.managers.ToolTipManager" => Some(Box::new(ToolTipManager::new())),
+        "mx.managers.DragManager" => Some(Box::new(DragManager::new())),
+        "mx.managers.FocusManager" => Some(Box::new(FocusManager::new())),
+        "mx.managers.CursorManager" => Some(Box::new(CursorManager::new())),
+        "mx.managers.SystemManager" => Some(Box::new(SystemManager::new())),
+        "mx.effects.EffectPlayer" => Some(Box::new(EffectPlayer::new(Effect::fade()))),
+        "mx.modules.ModuleLoader" => Some(Box::new(ModuleLoader::new())),
+        "mx.modules.Module" => Some(Box::new(Module::new())),
+        "mx.rpc.http.HTTPService" => Some(Box::new(HTTPService::new())),
+        "mx.rpc.http.mxml.HTTPService" => Some(Box::new(HTTPService::mxml())),
+        "mx.rpc.soap.WebService" => Some(Box::new(WebService::new())),
+        "mx.rpc.remoting.RemoteObject" => Some(Box::new(RemoteObject::new())),
+        "mx.preloaders.DownloadProgressBar" => Some(Box::new(DownloadProgressBar::new())),
+        "mx.preloaders.Preloader" => Some(Box::new(Preloader::new())),
+        "mx.core.LayoutContainer" => Some(Box::new(Container::new(
+            crate::core::BoxDirection::Vertical,
+            "mx.core.LayoutContainer",
+        ))),
 
-        _ => None,
+        _ => crate::spark::create_spark(name),
     }
 }
 

@@ -151,7 +151,7 @@ impl Avm2 {
         bold: bool,
         italic: bool,
         embedded: bool,
-    ) -> Rc<crate::swf::FontDef> {
+    ) -> Arc<crate::swf::FontDef> {
         if embedded {
             if let Some(font) = self
                 .font_metrics
@@ -177,7 +177,7 @@ impl Avm2 {
         crate::builtin::builtin_styled(base, bold, italic)
     }
 
-    fn avm2_text_render_font(&self, id: ObjId, font_name: &str, bold: bool, italic: bool) -> Rc<crate::swf::FontDef> {
+    fn avm2_text_render_font(&self, id: ObjId, font_name: &str, bold: bool, italic: bool) -> Arc<crate::swf::FontDef> {
         let embedded = self
             .heap
             .lookup(id, "embedFonts")
@@ -282,10 +282,10 @@ trait AvmTextRenderSink {
 
 fn avm2_text_render_glyph_for<S: AvmTextRenderSink + ?Sized>(
     sink: &mut S,
-    font: &Rc<crate::swf::FontDef>,
+    font: &Arc<crate::swf::FontDef>,
     glyph: usize,
 ) -> Rc<Vec<GfxEdge>> {
-    let key = (Rc::as_ptr(font) as usize, glyph as u16);
+    let key = (Arc::as_ptr(font) as usize, glyph as u16);
     if let Some(edges) = sink.glyph_cache_mut().get(&key) {
         return edges.clone();
     }

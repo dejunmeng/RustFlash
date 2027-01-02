@@ -7,6 +7,7 @@ use crate::geom::{SPoint, SRect};
 use crate::swf::{Character, EditTextDef, FontDef};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 pub const CR: u16 = 13;
 pub const LF: u16 = 10;
@@ -553,7 +554,7 @@ pub fn font_find_glyph(font: &FontDef, code: u16) -> Option<usize> {
 
 #[derive(Clone, Debug)]
 pub struct EditMetrics {
-    pub font: Rc<FontDef>,
+    pub font: Arc<FontDef>,
     pub height: i32,
     /// Glyph transform scale in 16.16 fixed point (height twips / em units).
     pub scale: i32,
@@ -591,7 +592,7 @@ pub struct LineGeom {
 pub struct EditLayout {
     pub metrics: EditMetrics,
     /// Primary font first, then registered external fallback fonts.
-    pub fonts: Vec<Rc<FontDef>>,
+    pub fonts: Vec<Arc<FontDef>>,
     pub display: Vec<u16>,
     pub glyphs: Vec<u16>,
     /// Index into fonts for each character's glyph.
@@ -616,7 +617,7 @@ pub fn inset_rect(r: SRect, d: i32) -> SRect {
 pub fn build_layout(def: &EditTextDef, state: &EditState, dictionary: &HashMap<u16, Rc<Character>>) -> EditLayout {
     let resolved = resolve_edit_font(def, dictionary);
     let font = resolved.font;
-    let mut fonts: Vec<Rc<FontDef>> = Vec::with_capacity(1 + resolved.fallbacks.len());
+    let mut fonts: Vec<Arc<FontDef>> = Vec::with_capacity(1 + resolved.fallbacks.len());
     fonts.push(font.clone());
     fonts.extend(resolved.fallbacks);
     let height = resolved.height.max(1);

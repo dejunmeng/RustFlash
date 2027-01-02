@@ -2,6 +2,7 @@
 
 use crate::core::{NodeId, Tree};
 use crate::display::skin::{paint_tree, BitmapMap, PaintEnv};
+use rustflash_render::geom::SRect;
 use rustflash_render::raster::Raster;
 use rustflash_render::swf::Character;
 use std::collections::HashMap;
@@ -39,6 +40,7 @@ pub struct CpuPainter {
     height: usize,
     scale: usize,
     background: u32,
+    antialias: bool,
     initialized: bool,
 }
 
@@ -52,8 +54,28 @@ impl CpuPainter {
             height,
             scale,
             background,
+            antialias: true,
             initialized: false,
         }
+    }
+
+    pub fn antialias(&self) -> bool {
+        self.antialias
+    }
+
+    /// 切换 CPU 光栅化的抗锯齿质量。交互拖动期间可临时关闭（4x 超采样
+    /// 栅格化成本约为关闭时的 2.5~3 倍），结束后再恢复高质量。
+    /// 已导出的 RGBA 帧缓冲保持有效；后续局部/完整重绘使用新的质量。
+    pub fn set_antialias(&mut self, antialias: bool) {
+        if self.antialias == antialias {
+            return;
+        }
+        self.antialias = antialias;
+        self.raster = Raster::new(
+            self.width * self.scale.max(1),
+            self.height * self.scale.max(1),
+            antialias,
+        );
     }
 
     pub fn rgba(&self) -> &[u8] {
@@ -69,13 +91,24 @@ impl CpuPainter {
         if self.width == width && self.height == height && self.scale == scale && self.background == background {
             return;
         }
+        let antialias = self.antialias;
         *self = Self::new(width, height, scale, background);
+        self.antialias = antialias;
+        if !antialias {
+            self.raster = Raster::new(
+                self.width * self.scale.max(1),
+                self.height * self.scale.max(1),
+                false,
+            );
+        }
     }
 
     fn target(&self) -> CpuTarget {
-        CpuTarget::new(self.width, self.height)
+        let mut target = CpuTarget::new(self.width, self.height)
             .with_scale(self.scale)
-            .with_background(self.background)
+            .with_background(self.background);
+        target.antialias = self.antialias;
+        target
     }
 
     pub fn paint_full(&mut self, tree: &Tree, root: NodeId) {
@@ -106,6 +139,14 @@ impl CpuPainter {
             return;
         }
         let Some(device) = device_region(&target, region, 2) else { return };
+        let w = target.width * scale;
+        let h = target.height * scale;
+        if self.raster.width != w
+            || self.raster.height != h
+            || self.raster.antialias != target.antialias
+        {
+            self.raster = Raster::new(w, h, target.antialias);
+        }
         let aa: i32 = if target.antialias { 4 } else { 1 };
         let edge = rustflash_render::geom::SRect::new(
             device.xmin * aa,
@@ -140,7 +181,6 @@ fn clear_device_rect(raster: &mut Raster, rect: rustflash_render::geom::SRect) {
 }
 
 fn device_region(target: &CpuTarget, region: crate::core::Rect, padding: i32) -> Option<rustflash_render::geom::SRect> {
-    use rustflash_render::geom::SRect;
     let scale = target.scale.max(1) as i32;
     let w = (target.width * target.scale.max(1)) as i32;
     let h = (target.height * target.scale.max(1)) as i32;
@@ -167,7 +207,6 @@ fn render_into(
     clear: rustflash_render::geom::SRect,
     text_region: Option<rustflash_render::geom::SRect>,
 ) {
-    use rustflash_render::geom::SRect;
     let scale = target.scale.max(1);
     raster.begin_paint_clip(edge);
     let full_w = target.width * scale;
@@ -204,10 +243,32 @@ fn render_into(
         });
     }
     raster.paint_bits();
+    composite_text_groups(raster, text_caches, target, text_region, full_w, full_h, scale);
+}
+
+fn intersect_rect(a: SRect, b: SRect) -> SRect {
+    SRect::new(
+        a.xmin.max(b.xmin),
+        a.ymin.max(b.ymin),
+        a.xmax.min(b.xmax),
+        a.ymax.min(b.ymax),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn composite_text_group(
+    raster: &mut Raster,
+    text_caches: &[rustflash_render::shapes::ObjectCache],
+    target: &CpuTarget,
+    text_region: Option<SRect>,
+    clip_override: Option<SRect>,
+    full_w: usize,
+    full_h: usize,
+    scale: usize,
+) {
     if text_caches.is_empty() {
         return;
     }
-
     let aa: i32 = if target.antialias { 4 } else { 1 };
     let tw = target.width * scale * 2;
     let th = target.height * scale * 2;
@@ -226,9 +287,7 @@ fn render_into(
         slot.take().expect("text raster cached")
     });
 
-    let (clip, composite) = if let Some(region) = text_region {
-        // One main device pixel is two text-layer pixels. Expand the text
-        // clip by one main pixel so glyph edges and downsampling are retained.
+    let (mut clip, mut composite) = if let Some(region) = text_region {
         let pad = 2 * aa;
         let align_down = |v: i32| (v.div_euclid(aa) * aa).max(0);
         let align_up = |v: i32, max: i32| ((v + aa - 1).div_euclid(aa) * aa).min(max);
@@ -241,7 +300,7 @@ fn render_into(
         (clip, region)
     } else {
         let (mut xmin, mut xmax, mut ymin, mut ymax) = (i32::MAX, i32::MIN, i32::MAX, i32::MIN);
-        for cache in &text_caches {
+        for cache in text_caches {
             for e in &cache.edges {
                 for p in [e.a1, e.ctrl, e.a2] {
                     xmin = xmin.min(p.x);
@@ -273,9 +332,21 @@ fn render_into(
         (clip, composite)
     };
 
+    if let Some(override_rect) = clip_override {
+        let pad = 2 * aa;
+        let override_text = SRect::new(
+            override_rect.xmin * 2 * aa - pad,
+            override_rect.ymin * 2 * aa - pad,
+            override_rect.xmax * 2 * aa + pad,
+            override_rect.ymax * 2 * aa + pad,
+        );
+        clip = intersect_rect(clip, override_text);
+        composite = intersect_rect(composite, override_rect);
+    }
+
     if clip.xmax > clip.xmin && clip.ymax > clip.ymin {
         tr.begin_paint_layer_clip(clip);
-        for cache in &text_caches {
+        for cache in text_caches {
             tr.add_object(cache, None);
         }
         tr.paint_bits();
@@ -290,6 +361,45 @@ fn render_into(
         );
     }
     TEXT_RASTER.with(|cell| *cell.borrow_mut() = Some(tr));
+}
+
+fn composite_text_groups(
+    raster: &mut Raster,
+    caches: Vec<rustflash_render::shapes::ObjectCache>,
+    target: &CpuTarget,
+    text_region: Option<SRect>,
+    full_w: usize,
+    full_h: usize,
+    scale: usize,
+) {
+    if caches.is_empty() {
+        return;
+    }
+    let aa: i32 = if target.antialias { 4 } else { 1 };
+    let div = 2.0 * aa as f32;
+    let mut group = Vec::new();
+    let mut group_clip = None;
+    for cache in caches {
+        let cache_clip = cache.clip_rect.map(|(x0, y0, x1, y1)| {
+            SRect::new(
+                (x0 / div).floor() as i32,
+                (y0 / div).floor() as i32,
+                (x1 / div).ceil() as i32,
+                (y1 / div).ceil() as i32,
+            )
+        });
+        if group_clip != cache_clip {
+            composite_text_group(
+                raster, &group, target, text_region, group_clip, full_w, full_h, scale,
+            );
+            group.clear();
+            group_clip = cache_clip;
+        }
+        group.push(cache);
+    }
+    composite_text_group(
+        raster, &group, target, text_region, group_clip, full_w, full_h, scale,
+    );
 }
 
 pub fn paint_cpu(tree: &Tree, root: NodeId, target: &CpuTarget) -> Raster {

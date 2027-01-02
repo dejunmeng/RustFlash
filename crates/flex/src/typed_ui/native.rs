@@ -110,6 +110,8 @@ struct BITMAPINFO {
 #[link(name = "user32")]
 extern "system" {
     fn SetProcessDPIAware() -> i32;
+    fn SetProcessDpiAwarenessContext(context: *mut c_void) -> i32;
+    fn GetDpiForWindow(hwnd: HWND) -> u32;
     fn GetModuleHandleW(lpModuleName: *const u16) -> HINSTANCE;
     fn RegisterClassW(lpWndClass: *const WNDCLASSW) -> u16;
     fn CreateWindowExW(
@@ -127,6 +129,15 @@ extern "system" {
         lpParam: LPVOID,
     ) -> HWND;
     fn ShowWindow(hwnd: HWND, nCmdShow: i32) -> i32;
+    fn SetWindowPos(
+        hwnd: HWND,
+        hWndInsertAfter: HWND,
+        X: i32,
+        Y: i32,
+        cx: i32,
+        cy: i32,
+        uFlags: u32,
+    ) -> i32;
     fn UpdateWindow(hwnd: HWND) -> i32;
     fn DefWindowProcW(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM) -> LRESULT;
     fn GetMessageW(
@@ -180,8 +191,12 @@ const CS_VREDRAW: UINT = 0x0001;
 const WS_OVERLAPPEDWINDOW: u32 = 0x00CF_0000;
 const WS_VISIBLE: u32 = 0x1000_0000;
 const SW_SHOWMAXIMIZED: i32 = 3;
+const SWP_NOZORDER: u32 = 0x0004;
+const SWP_NOACTIVATE: u32 = 0x0010;
+const DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2: *mut c_void = -4isize as *mut c_void;
 const CW_USEDEFAULT: i32 = -2147483648;
 const WM_SIZE: UINT = 0x0005;
+const WM_DPICHANGED: UINT = 0x02E0;
 const WM_DESTROY: UINT = 0x0002;
 const WM_TIMER: UINT = 0x0113;
 const WM_PAINT: UINT = 0x000F;
@@ -191,6 +206,7 @@ const WM_LBUTTONUP: UINT = 0x0202;
 const WM_MOUSEMOVE: UINT = 0x0200;
 const WM_MOUSEWHEEL: UINT = 0x020A;
 const WM_MOUSELEAVE: UINT = 0x02A3;
+const MK_LBUTTON: WPARAM = 0x0001;
 const TME_LEAVE: u32 = 0x0000_0002;
 const WM_KEYDOWN: UINT = 0x0100;
 const WM_CHAR: UINT = 0x0102;
@@ -224,10 +240,12 @@ trait AppHost {
     fn tick(&mut self, dt: f32) -> bool;
     fn width(&self) -> usize;
     fn height(&self) -> usize;
+    fn logical_width(&self) -> usize;
+    fn logical_height(&self) -> usize;
     fn rgba(&self) -> &[u8];
     fn gpu(&self) -> &GpuScene;
     fn set_backend(&mut self, backend: RenderBackend);
-    fn resize(&mut self, width: usize, height: usize);
+    fn resize(&mut self, width: usize, height: usize, render_scale: usize);
     fn click(&mut self, x: f32, y: f32, shift: bool, ctrl: bool) -> bool;
     fn pointer_down(&mut self, x: f32, y: f32) -> bool;
     fn pointer_move(&mut self, x: f32, y: f32) -> bool;
@@ -267,6 +285,12 @@ impl<State: 'static, Message: 'static> AppHost for AppHostImpl<State, Message> {
     fn height(&self) -> usize {
         self.app.height()
     }
+    fn logical_width(&self) -> usize {
+        self.app.logical_width()
+    }
+    fn logical_height(&self) -> usize {
+        self.app.logical_height()
+    }
     fn rgba(&self) -> &[u8] {
         self.app.rgba()
     }
@@ -276,9 +300,8 @@ impl<State: 'static, Message: 'static> AppHost for AppHostImpl<State, Message> {
     fn set_backend(&mut self, backend: RenderBackend) {
         self.app.set_backend(backend);
     }
-    fn resize(&mut self, width: usize, height: usize) {
-        // 原生窗口以物理像素绘制，倍率固定为 1。
-        self.app.resize(width, height, 1);
+    fn resize(&mut self, width: usize, height: usize, render_scale: usize) {
+        self.app.resize(width, height, render_scale);
     }
     fn click(&mut self, x: f32, y: f32, shift: bool, ctrl: bool) -> bool {
         self.app.pointer_up_with_modifiers(x, y, shift, ctrl)
@@ -311,6 +334,8 @@ struct UiState {
     bg: HBRUSH,
     gpu: Option<D3dRenderer>,
     renderer_label: String,
+    /// Left-button drag moves are coalesced to the existing 16 ms timer.
+    pending_move: Option<(f32, f32)>,
 }
 
 static mut STATE: Option<UiState> = None;
@@ -339,12 +364,41 @@ unsafe fn update_title(hwnd: HWND, st: &UiState) {
     SetWindowTextW(hwnd, title.as_ptr());
 }
 
-unsafe fn ensure_layout(st: &mut UiState, cw: i32, ch: i32) {
-    let w = cw.max(1) as usize;
-    let h = ch.max(1) as usize;
-    if st.app.width() != w || st.app.height() != h {
-        st.app.resize(w, h);
+fn layout_for_dpi(cw: i32, ch: i32, dpi: u32) -> (i32, i32, usize) {
+    let dpi = dpi.max(96);
+    let scale = dpi as f32 / 96.0;
+    // Runtime uses an integer render scale. Ceil it and let the host stretch
+    // the complete framebuffer to the physical client area. This preserves
+    // the logical size at fractional DPI settings such as 125% and 150%.
+    let render_scale = scale.ceil().max(1.0) as usize;
+    let logical_width = (cw as f32 / scale).round().max(1.0) as i32;
+    let logical_height = (ch as f32 / scale).round().max(1.0) as i32;
+    (logical_width, logical_height, render_scale)
+}
+
+unsafe fn window_layout(hwnd: HWND) -> (i32, i32, usize) {
+    let (cw, ch) = client_size(hwnd);
+    layout_for_dpi(cw, ch, GetDpiForWindow(hwnd))
+}
+
+#[cfg(test)]
+mod dpi_tests {
+    use super::layout_for_dpi;
+
+    #[test]
+    fn fractional_dpi_preserves_logical_viewport() {
+        assert_eq!(layout_for_dpi(1920, 1080, 96), (1920, 1080, 1));
+        assert_eq!(layout_for_dpi(1200, 750, 120), (960, 600, 2));
+        assert_eq!(layout_for_dpi(1440, 900, 144), (960, 600, 2));
+        assert_eq!(layout_for_dpi(1680, 1050, 168), (960, 600, 2));
+        assert_eq!(layout_for_dpi(3840, 2160, 192), (1920, 1080, 2));
+        assert_eq!(layout_for_dpi(0, 0, 0), (1, 1, 1));
     }
+}
+
+unsafe fn ensure_window_layout(hwnd: HWND, st: &mut UiState) {
+    let (width, height, render_scale) = window_layout(hwnd);
+    st.app.resize(width as usize, height as usize, render_scale);
 }
 
 unsafe fn paint(hwnd: HWND) {
@@ -352,12 +406,12 @@ unsafe fn paint(hwnd: HWND) {
     let hdc = BeginPaint(hwnd, &mut ps);
     let (cw, ch) = client_size(hwnd);
     if let Some(st) = state_slot().as_mut() {
-        ensure_layout(st, cw, ch);
+        ensure_window_layout(hwnd, st);
         let mut gpu_done = false;
         if st.gpu.is_some() {
             let result = {
                 let scene = st.app.gpu();
-                st.gpu.as_mut().unwrap().render(scene)
+                st.gpu.as_mut().unwrap().render_to(scene, cw as u32, ch as u32)
             };
             if result.is_ok() {
                 gpu_done = true;
@@ -391,8 +445,8 @@ unsafe fn paint(hwnd: HWND) {
                     },
                     bmiColors: [0],
                 };
-                // Scene/RGBA buffer already matches the client size, so
-                // this fills the entire window 1:1.
+                // The framebuffer can be larger than the physical client area
+                // for fractional DPI. Stretch the complete buffer to the window.
                 StretchDIBits(
                     hdc,
                     0,
@@ -401,8 +455,8 @@ unsafe fn paint(hwnd: HWND) {
                     ch,
                     0,
                     0,
-                    cw.min(fw),
-                    ch.min(fh),
+                    fw,
+                    fh,
                     st.app.rgba().as_ptr() as *const c_void,
                     &bmi,
                     DIB_RGB_COLORS,
@@ -417,9 +471,9 @@ unsafe fn paint(hwnd: HWND) {
 unsafe fn client_to_logical(hwnd: HWND, x: i32, y: i32) -> (f32, f32) {
     let (cw, ch) = client_size(hwnd);
     if let Some(st) = state_slot().as_mut() {
-        ensure_layout(st, cw, ch);
-        let fw = st.app.width() as f32;
-        let fh = st.app.height() as f32;
+        ensure_window_layout(hwnd, st);
+        let fw = st.app.logical_width() as f32;
+        let fh = st.app.logical_height() as f32;
         (x as f32 * fw / cw.max(1) as f32, y as f32 * fh / ch.max(1) as f32)
     } else {
         (x as f32, y as f32)
@@ -435,13 +489,31 @@ unsafe fn with_repaint(hwnd: HWND, changed: bool) {
     }
 }
 
+unsafe fn flush_pending_move(st: &mut UiState) -> bool {
+    if let Some((x, y)) = st.pending_move.take() {
+        st.app.pointer_move(x, y)
+    } else {
+        false
+    }
+}
+
 unsafe fn mouse_client(hwnd: HWND, x: i32, y: i32, stage: u8, wparam: WPARAM) {
     let (lx, ly) = client_to_logical(hwnd, x, y);
+    if stage != 1 {
+        if let Some(st) = state_slot().as_mut() {
+            let changed = flush_pending_move(st);
+            with_repaint(hwnd, changed);
+        }
+    }
     if let Some(st) = state_slot().as_mut() {
         let shift = (wparam & 0x0004) != 0; // MK_SHIFT
         let ctrl = (wparam & 0x0008) != 0;  // MK_CONTROL
         let changed = match stage {
             0 => st.app.pointer_down(lx, ly),
+            1 if wparam & MK_LBUTTON != 0 => {
+                st.pending_move = Some((lx, ly));
+                false
+            }
             1 => st.app.pointer_move(lx, ly),
             _ => st.app.click(lx, ly, shift, ctrl),
         };
@@ -529,15 +601,28 @@ unsafe extern "system" fn wnd_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     match msg {
-        WM_SIZE => {
-            let cw = (lparam & 0xFFFF) as i32;
-            let ch = ((lparam >> 16) & 0xFFFF) as i32;
-            if cw > 0 && ch > 0 {
-                if let Some(st) = state_slot().as_mut() {
-                    ensure_layout(st, cw, ch);
-                }
-                InvalidateRect(hwnd, null(), 0);
+        WM_DPICHANGED => {
+            let suggested = std::ptr::read_unaligned(lparam as *const RECT);
+            SetWindowPos(
+                hwnd,
+                null_mut(),
+                suggested.left,
+                suggested.top,
+                (suggested.right - suggested.left).max(1),
+                (suggested.bottom - suggested.top).max(1),
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+            if let Some(st) = state_slot().as_mut() {
+                ensure_window_layout(hwnd, st);
             }
+            InvalidateRect(hwnd, null(), 0);
+            0
+        }
+        WM_SIZE => {
+            if let Some(st) = state_slot().as_mut() {
+                ensure_window_layout(hwnd, st);
+            }
+            InvalidateRect(hwnd, null(), 0);
             0
         }
         WM_PAINT => {
@@ -585,8 +670,9 @@ unsafe extern "system" fn wnd_proc(
         }
         WM_MOUSELEAVE => {
             if let Some(st) = state_slot().as_mut() {
-                let changed = st.app.pointer_leave();
-                with_repaint(hwnd, changed);
+                let moved = flush_pending_move(st);
+                let left = st.app.pointer_leave();
+                with_repaint(hwnd, moved || left);
             }
             0
         }
@@ -607,9 +693,11 @@ unsafe extern "system" fn wnd_proc(
         }
         WM_TIMER => {
             if let Some(st) = state_slot().as_mut() {
+                let mut changed = flush_pending_move(st);
                 if st.app.tick(16.0) {
-                    InvalidateRect(hwnd, null(), 0);
+                    changed = true;
                 }
+                with_repaint(hwnd, changed);
             }
             0
         }
@@ -643,7 +731,9 @@ where
     Message: 'static,
 {
     unsafe {
-        SetProcessDPIAware();
+        if SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) == 0 {
+            SetProcessDPIAware();
+        }
         let no_gpu = std::env::args().any(|a| a == "--no-gpu");
 
         // Register the embedded CJK vector font before building the UI so the
@@ -685,11 +775,13 @@ where
         }
 
         let (cw, ch) = client_size(hwnd);
+        let (logical_width, logical_height, render_scale) = window_layout(hwnd);
         let mut host = AppHostImpl {
-            app: Runtime::new(cw as usize, ch as usize, background, state, update, view),
+            app: Runtime::new(logical_width as usize, logical_height as usize, background, state, update, view),
             title: Box::new(title),
             tick,
         };
+        host.app.resize(logical_width as usize, logical_height as usize, render_scale);
         let (gpu, renderer_label) = if no_gpu {
             (None, "CPU 回退（--no-gpu）".to_string())
         } else {
@@ -700,7 +792,13 @@ where
         };
         host.app.set_backend(if gpu.is_some() { RenderBackend::Gpu } else { RenderBackend::Cpu });
         let bg = CreateSolidBrush(colorref(background));
-        let st = UiState { app: Box::new(host), bg, gpu, renderer_label };
+        let st = UiState {
+            app: Box::new(host),
+            bg,
+            gpu,
+            renderer_label,
+            pending_move: None,
+        };
         update_title(hwnd, &st);
         *state_slot() = Some(st);
 

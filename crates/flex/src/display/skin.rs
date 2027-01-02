@@ -5,7 +5,7 @@
 //! 节点树，对每个节点调用回调 `emit(&ObjectCache)` 输出绘制对象；CPU 光栅器
 //! 与 GPU 场景构建器只需把对象交给各自后端即可。
 
-use crate::core::{Color, Node, NodeId, SimpleFontMetrics, StyleValue, TextMeasurer, Tree};
+use crate::core::{Color, DrawOp, DrawScene, Node, NodeId, SimpleFontMetrics, StyleValue, TextMeasurer, Tree};
 use rustflash_render::geom::{fdiv, Matrix, SPoint, SRect, STransform};
 use rustflash_render::shapes::{BuildCtx, GeometryBuilder, ObjectCache};
 use rustflash_render::swf::{
@@ -377,6 +377,49 @@ impl<'a, 'b> Painter<'a, 'b> {
         }
     }
 
+    /// 绘制位图矩形：注入临时位图并使用 SWF 位图填充形状交给统一光栅化管线。
+    fn bitmap_rect(&mut self, x: f32, y: f32, w: f32, h: f32, image: Rc<rustflash_render::bitmap::BitmapData>) {
+        if !(w > 0.0 && h > 0.0) || image.width == 0 || image.height == 0 {
+            return;
+        }
+        if !x.is_finite() || !y.is_finite() {
+            return;
+        }
+        let id = 0xFFF0u16;
+        self.ctx.bitmaps.insert(id, Some(image.clone()));
+        let tw_x = tw(x);
+        let tw_y = tw(y);
+        let tw_w = tw(w).max(1);
+        let tw_h = tw(h).max(1);
+        let sx = ((tw_w as f64 / image.width as f64) * 65536.0).round() as i32;
+        let sy = ((tw_h as f64 / image.height as f64) * 65536.0).round() as i32;
+        let mat = Matrix::new(sx, 0, 0, sy, 0, 0);
+        let fills = vec![FillStyle::Bitmap { id, matrix: mat, style: 0x41 }];
+        let records = vec![
+            ShapeRecord::Style(StyleRec {
+                move_to: Some((tw_x, tw_y)),
+                fill0: None,
+                fill1: Some(1),
+                line: None,
+                new_styles: None,
+            }),
+            ShapeRecord::Edge(EdgeRec::Straight { dx: tw_w, dy: 0 }),
+            ShapeRecord::Edge(EdgeRec::Straight { dx: 0, dy: tw_h }),
+            ShapeRecord::Edge(EdgeRec::Straight { dx: -tw_w, dy: 0 }),
+            ShapeRecord::Edge(EdgeRec::Straight { dx: 0, dy: -tw_h }),
+            ShapeRecord::Style(StyleRec {
+                move_to: None,
+                fill0: Some(0),
+                fill1: None,
+                line: None,
+                new_styles: None,
+            }),
+            ShapeRecord::End,
+        ];
+        let mut b = GeometryBuilder::new(self.ctx, self.cache, self.xform, 0, false, 0);
+        b.build_shape_records(&records, &fills, &[]);
+    }
+
     fn polygon(&mut self, pts: &[(f32, f32)], fill: &Fill) {
         let tpts: Vec<(i32, i32)> = pts.iter().map(|&(x, y)| (tw(x), tw(y))).collect();
         let rec = poly_path(&tpts, true, false);
@@ -503,6 +546,18 @@ fn color_of(v: Option<Color>) -> Option<u32> {
 
 fn get_number(node: &Node, key: &str) -> Option<f32> {
     node.get_style_value(key).and_then(|v| v.as_f32())
+}
+
+/// 读取颜色样式：兼容 `StyleValue::Color` 与历史 `Number(0xRRGGBB)`。
+fn style_color_value(node: &Node, key: &str) -> Option<u32> {
+    match node.get_style_value(key)? {
+        StyleValue::Number(n) => Some(rgb(0, 0, 0) | ((*n as u32) & 0x00FF_FFFF)),
+        StyleValue::Numbers(v) => v
+            .first()
+            .map(|n| rgb(0, 0, 0) | ((*n as u32) & 0x00FF_FFFF)),
+        StyleValue::Color(c) => Some(c.to_argb()),
+        _ => None,
+    }
 }
 
 fn get_bool(node: &Node, key: &str) -> bool {
@@ -652,7 +707,8 @@ fn role_of(class_name: &str, has_children: bool, parent_class: Option<&str>) -> 
         | "flexlib.layout.AdobeFlowLayout" | "flexlib.containers.AdvancedForm" => "container",
         "mx.containers.Panel" => "panel",
         "mx.containers.TitleWindow" => "titlewindow",
-        "mx.containers.ControlBar" | "mx.containers.ApplicationControlBar" => "controlbar",
+        "mx.containers.ControlBar" => "controlbar",
+        "mx.containers.ApplicationControlBar" => "applicationcontrolbar",
         "mx.controls.Button" => "button",
         "flexlib.controls.CanvasButton" => "canvasbutton",
         "mx.controls.Label" | "mx.controls.Text" => "label",
@@ -667,6 +723,8 @@ fn role_of(class_name: &str, has_children: bool, parent_class: Option<&str>) -> 
         "mx.controls.ToggleButtonBar" => "togglebar",
         "mx.controls.VRule" => "vrule",
         "mx.controls.Image" => "image",
+        "mx.charts.Chart" | "mx.charts.LineChart" | "mx.charts.ColumnChart"
+        | "mx.charts.PieChart" | "mx.charts.CartesianChart" => "chart",
         "flexlib.containers.WindowShade" => "windowshade",
         "flexlib.containers.HAccordion" | "flexlib.containers.VAccordion" => "accordion",
         "flexlib.controls.CanvasButtonAccordionHeader" | "flexlib.controls.AccordionHeader" => "accordionheader",
@@ -740,6 +798,28 @@ fn role_of(class_name: &str, has_children: bool, parent_class: Option<&str>) -> 
         }
         "flexlib.skins.TabPopUpButtonSkin" => "tabpopup",
         "flexlib.skins.__GradientProbe" => "__probe",
+        // Spark（Flex 4）组件映射到既有皮肤角色；容器/面板/列表/图元由组件自绘。
+        "spark.components.Group" | "spark.components.HGroup" | "spark.components.VGroup"
+        | "spark.components.SkinnableContainer" | "spark.components.SkinnableDataContainer"
+        | "spark.components.BorderContainer" | "spark.components.Panel"
+        | "spark.components.TitleWindow" | "spark.components.NavigatorContent"
+        | "spark.components.DataGroup" | "spark.components.TileGroup"
+        | "spark.components.Form" | "spark.components.FormItem"
+        | "spark.components.FormHeading" | "spark.components.Application"
+        | "spark.components.Scroller" | "spark.components.ButtonBar"
+        | "spark.components.List" | "spark.components.DropDownList"
+        | "spark.components.ComboBox" | "spark.components.NumericStepper"
+        | "spark.components.Spinner"
+        | "spark.primitives.Rect" | "spark.primitives.Ellipse"
+        | "spark.primitives.Line" | "spark.primitives.Path"
+        | "spark.primitives.Graphic" => "container",
+        "spark.components.Label" | "spark.components.RichText" => "label",
+        "spark.components.RichEditableText" | "spark.components.TextArea" => "textarea",
+        "spark.components.TextInput" => "textinput",
+        "spark.components.Button" | "spark.components.ToggleButton"
+        | "spark.components.ButtonBarButton" | "spark.components.CalloutButton" => "button",
+        "spark.components.CheckBox" => "checkbox",
+        "spark.components.RadioButton" => "radio",
         _ => "generic",
     }
 }
@@ -759,6 +839,9 @@ fn is_selected_row_label(node: &Node, parent_class: Option<&str>) -> bool {
 
 /// 皮肤状态名（对应 Flash 皮肤实例的 `name`：upSkin / overSkin / …）。
 fn skin_state_name(node: &Node) -> &'static str {
+    if get_bool(node, "button_pressed") {
+        return "downSkin";
+    }
     match node.get_style_value("skinState").and_then(|v| v.as_str()) {
         Some("upSkin") => "upSkin",
         Some("overSkin") => "overSkin",
@@ -845,8 +928,8 @@ fn paint_enhanced_button(p: &mut Painter, node: &Node, w: f32, h: f32) {
     let selected_alphas = get_alphas(node, "selectedFillAlphas", selected_fill.len());
     let dis_alphas: Vec<f32> = fill_alphas.iter().map(|&a| (a - 0.15).max(0.0)).collect();
     let highlight_alphas = style_numbers(node, "highlightAlphas").unwrap_or_else(|| vec![0.45, 0.0]);
-    let theme = get_number(node, "themeColor").map(|n| rgb(0, 0, 0) | (n as u32) & 0x00FF_FFFF).unwrap_or(rgb(0x00, 0x72, 0xBC));
-    let border_color = get_number(node, "borderColor").map(|n| rgb(0, 0, 0) | (n as u32) & 0x00FF_FFFF).unwrap_or(rgb(0xC0, 0xC0, 0xC0));
+    let theme = style_color_value(node, "themeColor").unwrap_or(rgb(0x00, 0x72, 0xBC));
+    let border_color = style_color_value(node, "borderColor").unwrap_or(rgb(0xC0, 0xC0, 0xC0));
     let bt = get_number(node, "borderThickness").unwrap_or(1.0).max(0.0);
     let border_colors = style_colors(node, "borderColors")
         .unwrap_or_else(|| vec![border_color, adjust_brightness(border_color, -50.0)]);
@@ -924,7 +1007,7 @@ fn paint_enhanced_button(p: &mut Painter, node: &Node, w: f32, h: f32) {
 
 /// `SliderHighlightSkin`：三条 1px 高光线（alpha 0.7 / 1 / 0.4）。
 fn paint_slider_highlight(p: &mut Painter, node: &Node, w: f32, h: f32) {
-    let theme = get_number(node, "themeColor").map(|n| rgb(0, 0, 0) | (n as u32) & 0x00FF_FFFF).unwrap_or(rgb(0x00, 0x66, 0xCC));
+    let theme = style_color_value(node, "themeColor").unwrap_or(rgb(0x00, 0x66, 0xCC));
     let vertical = get_bool(node, "vertical");
     if vertical {
         for (off, alpha) in [(0.0, 0.7), (-1.0, 1.0), (-2.0, 0.4)] {
@@ -944,9 +1027,9 @@ fn paint_slider_thumb(p: &mut Painter, node: &Node, w: f32, h: f32, no_grip: boo
     let cr: [f32; 4] = [0.0, radius, radius, 0.0];
     let cr1: [f32; 4] = [0.0, (radius - 1.0).max(0.0), (radius - 1.0).max(0.0), 0.0];
     let vertical = get_bool(node, "vertical");
-    let border_color = get_number(node, "borderColor").map(|n| rgb(0, 0, 0) | (n as u32) & 0x00FF_FFFF).unwrap_or(rgb(0xC0, 0xC0, 0xC0));
-    let theme = get_number(node, "themeColor").map(|n| rgb(0, 0, 0) | (n as u32) & 0x00FF_FFFF).unwrap_or(rgb(0x00, 0x72, 0xBC));
-    let background = get_number(node, "backgroundColor").map(|n| rgb(0, 0, 0) | (n as u32) & 0x00FF_FFFF).unwrap_or(0xFF_FFFF_FF);
+    let border_color = style_color_value(node, "borderColor").unwrap_or(rgb(0xC0, 0xC0, 0xC0));
+    let theme = style_color_value(node, "themeColor").unwrap_or(rgb(0x00, 0x72, 0xBC));
+    let background = style_color_value(node, "backgroundColor").unwrap_or(0xFF_FFFF_FF);
     let mut fill_colors = style_colors(node, "fillColors").unwrap_or_else(|| vec![0xFF_FFFF_FF, 0xFF_EF_EF_EF]);
     if fill_colors.len() == 1 {
         fill_colors.push(fill_colors[0]);
@@ -1043,9 +1126,9 @@ fn paint_tab_pop_up(p: &mut Painter, node: &Node, w: f32, h: f32) {
     }
     let fill_alphas = get_alphas(node, "fillAlphas", fill_colors.len());
     let highlight_alphas = style_numbers(node, "highlightAlphas").unwrap_or_else(|| vec![0.45, 0.0]);
-    let border_color = get_number(node, "borderColor").map(|n| rgb(0, 0, 0) | (n as u32) & 0x00FF_FFFF).unwrap_or(rgb(0xC0, 0xC0, 0xC0));
-    let theme = get_number(node, "themeColor").map(|n| rgb(0, 0, 0) | (n as u32) & 0x00FF_FFFF).unwrap_or(rgb(0x00, 0x72, 0xBC));
-    let background = get_number(node, "backgroundColor").map(|n| rgb(0, 0, 0) | (n as u32) & 0x00FF_FFFF).unwrap_or(0xFF_FFFF_FF);
+    let border_color = style_color_value(node, "borderColor").unwrap_or(rgb(0xC0, 0xC0, 0xC0));
+    let theme = style_color_value(node, "themeColor").unwrap_or(rgb(0x00, 0x72, 0xBC));
+    let background = style_color_value(node, "backgroundColor").unwrap_or(0xFF_FFFF_FF);
     let background_alpha = get_number(node, "backgroundAlpha").unwrap_or(1.0);
     let der = halo_derived(theme, border_color, fill_colors[0], fill_colors[1]);
     let false_fill = vec![adjust_brightness2(fill_colors[0], -5.0), adjust_brightness2(fill_colors[1], -5.0)];
@@ -1158,6 +1241,79 @@ fn has_treegrid_list_data(node: &Node) -> bool {
         || get_bool(node, "hasChildren")
 }
 
+fn panel_header_height(node: &Node, default: f32) -> f32 {
+    get_number(node, "headerHeight").unwrap_or(default).max(0.0)
+}
+
+fn panel_border_color(node: &Node, default: u32) -> u32 {
+    style_color_value(node, "borderColor").unwrap_or(default)
+}
+
+/// 绘制按钮内嵌图标（`icon` 样式 override）：zoom_in / zoom_out / icon_refresh。
+fn paint_button_icon(p: &mut Painter, node: &Node, w: f32, h: f32) {
+    let Some(icon) = get_str(node, "icon") else { return };
+    if icon.is_empty() {
+        return;
+    }
+    let s = 16.0f32;
+    let bx = ((w - s) * 0.5).max(0.0);
+    let by = ((h - s) * 0.5).max(0.0);
+    match icon {
+        "zoom_in" | "zoom_out" => {
+            let zoom_in = icon == "zoom_in";
+            let (ring, glass) = if zoom_in {
+                (rgb(0x2B, 0x6C, 0xC4), rgb(0x74, 0xB8, 0xF5))
+            } else {
+                (rgb(0x2F, 0x8A, 0x3E), rgb(0xB8, 0xE6, 0xBE))
+            };
+            // 手柄（右下斜线）
+            p.line(bx + 9.2, by + 9.2, bx + 13.2, by + 13.2, 2.6, rgb(0xC2, 0x45, 0x22));
+            p.line(bx + 9.4, by + 9.4, bx + 12.7, by + 12.7, 1.1, rgb(0xF4, 0x8D, 0x4E));
+            // 镜片
+            p.ellipse(
+                bx + 6.2,
+                by + 6.2,
+                4.6,
+                4.6,
+                Some(&Fill::Solid(glass)),
+                Some((ring, 1.8)),
+            );
+            p.line(bx + 3.6, by + 4.7, bx + 4.9, by + 3.4, 1.1, rgb(0xFF, 0xFF, 0xFF));
+            if zoom_in {
+                p.line(bx + 6.2, by + 4.0, bx + 6.2, by + 8.4, 1.3, rgb(0xFF, 0xFF, 0xFF));
+                p.line(bx + 4.0, by + 6.2, bx + 8.4, by + 6.2, 1.3, rgb(0xFF, 0xFF, 0xFF));
+            } else {
+                p.line(bx + 4.0, by + 6.2, bx + 8.4, by + 6.2, 1.3, rgb(0xFF, 0xFF, 0xFF));
+            }
+        }
+        "icon_refresh" => {
+            let cx = bx + 8.0;
+            let cy = by + 8.0;
+            let r = 5.2f32;
+            let c = rgb(0x3B, 0x7D, 0xD8);
+            let mut prev: Option<(f32, f32)> = None;
+            for i in 0..=24 {
+                let a = 0.55 + (i as f32 / 24.0) * std::f32::consts::TAU * 0.82;
+                let pt = (cx + a.cos() * r, cy + a.sin() * r);
+                if let Some(q) = prev {
+                    p.line(q.0, q.1, pt.0, pt.1, 1.7, c);
+                }
+                prev = Some(pt);
+            }
+            // 箭头
+            let a = 0.55f32;
+            let tip = (cx + a.cos() * (r + 1.4), cy + a.sin() * (r + 1.4));
+            p.triangle(
+                tip,
+                (cx + (a + 0.55).cos() * (r - 0.7), cy + (a + 0.55).sin() * (r - 0.7)),
+                (cx + (a - 0.15).cos() * (r + 2.2), cy + (a - 0.15).sin() * (r + 2.2)),
+                &Fill::Solid(c),
+            );
+        }
+        _ => {}
+    }
+}
+
 fn paint_skin(
     p: &mut Painter,
     tree: &Tree,
@@ -1182,6 +1338,7 @@ fn paint_skin(
         }
         "button" => {
             let sel_bg = sel
+                || get_bool(node, "button_pressed")
                 || matches!(node.background_color, Some(c) if c.to_argb() == rgb(0xDD, 0xDD, 0xDD));
             if sel_bg {
                 p.round_box(
@@ -1214,6 +1371,7 @@ fn paint_skin(
                     p.hline(2.0, 1.5, (w - 4.0).max(0.0), with_alpha(0xFFFF_FFFF, 0.9), 1.0);
                 }
             }
+            paint_button_icon(p, node, w, h);
         }
         "canvasbutton" => {
             // 自绘蓝色渐变按钮 + 高光/底部阴影
@@ -1365,13 +1523,35 @@ fn paint_skin(
             p.vline((w - 1.0) * 0.5, 0.0, h, rgb(0xC4, 0xCC, 0xD4), 1.0);
         }
         "panel" => {
-            let hh = 26.0f32.min(h);
-            p.frame_header(w, h, hh, 4.0, rgb(0xFF, 0xFF, 0xFF), rgb(0xF4, 0xF4, 0xF4), rgb(0xD6, 0xD6, 0xD6), rgb(0xA6, 0xA6, 0xA6));
+            let hh = panel_header_height(node, 26.0).min(h);
+            let border = panel_border_color(node, rgb(0xA6, 0xC7, 0xD8));
+            let radius = get_number(node, "cornerRadius").unwrap_or(4.0);
+            p.frame_header(
+                w,
+                h,
+                hh,
+                radius,
+                rgb(0xFF, 0xFF, 0xFF),
+                lighten(border, 0.68),
+                lighten(border, 0.60),
+                border,
+            );
         }
         "titlewindow" => {
-            let hh = 28.0f32.min(h);
-            p.frame_header(w, h, hh, 6.0, rgb(0xFF, 0xFF, 0xFF), rgb(0xEF, 0xEF, 0xEF), rgb(0xC2, 0xC2, 0xC2), rgb(0x96, 0x96, 0x96));
-            if w > 24.0 && h > 12.0 {
+            let hh = panel_header_height(node, 28.0).min(h);
+            let border = panel_border_color(node, rgb(0xA6, 0xC7, 0xD8));
+            let radius = get_number(node, "cornerRadius").unwrap_or(6.0);
+            p.frame_header(
+                w,
+                h,
+                hh,
+                radius,
+                rgb(0xFF, 0xFF, 0xFF),
+                lighten(border, 0.68),
+                lighten(border, 0.60),
+                border,
+            );
+            if get_bool_or(node, "showCloseButton", true) && w > 24.0 && h > 12.0 {
                 // 关闭按钮
                 let (cx, cy) = (w - 14.0, (hh * 0.5).min(14.0));
                 p.ellipse(cx, cy, 6.0, 6.0, Some(&Fill::vgrad(rgb(0xF6, 0xF6, 0xF6), rgb(0xC8, 0xC8, 0xC8))), Some((rgb(0x8A, 0x8A, 0x8A), 1.0)));
@@ -1381,6 +1561,29 @@ fn paint_skin(
         }
         "controlbar" => {
             p.round_box(0.0, 0.0, w, h, 0.0, Some(&Fill::vgrad(rgb(0xEE, 0xEE, 0xEE), rgb(0xCF, 0xCF, 0xCF))), Some((rgb(0xA6, 0xA6, 0xA6), 1.0)));
+        }
+        "applicationcontrolbar" => {
+            // Halo `ApplicationControlBar`：浅蓝垂直渐变（默认 #F3F8F9 → #B5ECF1），
+            // Halo `ApplicationControlBar` 默认深到深蓝渐变，可通过 fillColors/fillAlphas 覆盖。
+            let mut colors = style_colors(node, "fillColors")
+                .unwrap_or_else(|| vec![rgb(0xF3, 0xF8, 0xF9), rgb(0xB5, 0xEC, 0xF1)]);
+            if colors.len() == 1 {
+                colors.push(colors[0]);
+            }
+            let ratios = get_ratios(node, "fillColorRatios", colors.len());
+            let alphas = style_numbers(node, "fillAlphas")
+                .filter(|v| v.len() == colors.len())
+                .unwrap_or_else(|| vec![1.0; colors.len()]);
+            let stops: Vec<(f32, u32, f32)> = colors
+                .iter()
+                .enumerate()
+                .map(|(i, &c)| (ratios.get(i).copied().unwrap_or(0.5), c, alphas.get(i).copied().unwrap_or(1.0)))
+                .collect();
+            let fill = vgrad_stops(&stops);
+            let radius = get_number(node, "cornerRadius").unwrap_or(node.corner_radius);
+            let cr = if radius.is_finite() { radius.max(0.0) } else { 0.0 };
+            let border = style_color_value(node, "borderColor").unwrap_or(rgb(0xA6, 0xC7, 0xD8));
+            p.round_box(0.0, 0.0, w, h, cr, Some(&fill), Some((border, 1.0)));
         }
         "windowshade" => {
             let collapsed = get_bool(node, "collapsed")
@@ -1841,13 +2044,15 @@ fn paint_skin(
         }
         "chart" => {
             p.round_box(0.0, 0.0, w, h, 2.0, Some(&Fill::Solid(rgb(0xFF, 0xFF, 0xFF))), Some((rgb(0xA6, 0xA6, 0xA6), 1.0)));
-            let top = 12.0;
-            let bottom = h - 20.0;
-            for i in 1..4 {
-                let y = top + (bottom - top) * i as f32 / 4.0;
-                p.hline(8.0, y, (w - 16.0).max(0.0), rgb(0xE6, 0xEA, 0xF0), 1.0);
+            if !node.class_name.starts_with("mx.charts.") {
+                let top = 12.0;
+                let bottom = h - 20.0;
+                for i in 1..4 {
+                    let y = top + (bottom - top) * i as f32 / 4.0;
+                    p.hline(8.0, y, (w - 16.0).max(0.0), rgb(0xE6, 0xEA, 0xF0), 1.0);
+                }
+                p.hline(8.0, bottom, (w - 16.0).max(0.0), rgb(0x8A, 0x96, 0xA6), 1.0);
             }
-            p.hline(8.0, bottom, (w - 16.0).max(0.0), rgb(0x8A, 0x96, 0xA6), 1.0);
         }
         "chartitem" => {
             let v: f32 = node.text.trim().parse().unwrap_or(0.0);
@@ -1865,7 +2070,9 @@ fn paint_skin(
             p.round_box(bx, by, bw, bh, 2.0, Some(&Fill::vgrad(top, bot)), Some((border, 1.0)));
         }
         "base64image" | "image" => {
-            paint_picture_placeholder(p, w, h);
+            if node.custom_draw.is_none() {
+                paint_picture_placeholder(p, w, h);
+            }
         }
         "tweenercircle" => {
             // Tweener 圆动画演示：居中实心圆（橙色 + 深色描边）。
@@ -2506,13 +2713,22 @@ fn collect_texts(
                 return;
             }
             let sel_bg = sel
+                || get_bool(node, "button_pressed")
                 || matches!(node.background_color, Some(c) if c.to_argb() == rgb(0xDD, 0xDD, 0xDD));
             let c = if sel_bg { 0xFFFF_FFFF } else { rgb(0x22, 0x22, 0x22) };
-            out.push(
-                TextSpec::new(text, 6.0, centered_y(h, fs), (w - 12.0).max(0.0), h, fs, c)
-                    .center()
-                    .bold(),
-            );
+            let has_icon = get_str(node, "icon").is_some_and(|s| !s.is_empty());
+            if has_icon {
+                out.push(
+                    TextSpec::new(text, 21.0, centered_y(h, fs), (w - 24.0).max(0.0), h, fs, c)
+                        .bold(),
+                );
+            } else {
+                out.push(
+                    TextSpec::new(text, 6.0, centered_y(h, fs), (w - 12.0).max(0.0), h, fs, c)
+                        .center()
+                        .bold(),
+                );
+            }
         }
         "canvasbutton" => {
             if text.is_empty() {
@@ -2562,15 +2778,15 @@ fn collect_texts(
         "panel" => {
             if !text.is_empty() {
                 let fsz = font_size(node, 14.0);
-                let hh = 26.0f32.min(h);
+                let hh = panel_header_height(node, 26.0).min(h);
                 out.push(TextSpec::new(text, 10.0, centered_y(hh, fsz), (w - 20.0).max(0.0), hh, fsz, rgb(0x22, 0x22, 0x22)).bold());
             }
         }
         "titlewindow" => {
             if !text.is_empty() {
                 let fsz = font_size(node, 14.0);
-                let hh = 28.0f32.min(h);
-                out.push(TextSpec::new(text, 12.0, centered_y(hh, fsz), (w - 40.0).max(0.0), hh, fsz, rgb(0x1E, 0x2A, 0x38)).bold());
+                let hh = panel_header_height(node, 28.0).min(h);
+                out.push(TextSpec::new(text, 12.0, centered_y(hh, fsz), (w - 40.0).max(0.0), hh, fsz, node.color.to_argb()).bold());
             }
         }
         "windowshade" => {
@@ -2839,6 +3055,126 @@ fn vertical_text_xform(hr: i32, origin: (i32, i32), h: f32) -> STransform {
     STransform { mat: m, ..STransform::identity() }
 }
 
+
+/// 自绘文本的旋转/缩放矩阵：以节点绝对位置 `(px, py)` 为枢轴，顺时针旋转
+/// `angle_deg` 度。局部坐标仍使用 TextSpec 的 twips 布局空间。
+fn rotated_text_xform(hr: i32, px: f32, py: f32, angle_deg: f32) -> STransform {
+    let s = fdiv(hr, 20) as f32;
+    let rad = angle_deg * std::f32::consts::PI / 180.0;
+    let (sn, cs) = (rad.sin(), rad.cos());
+    let mut m = Matrix::identity();
+    m.a = (cs * s).round() as i32;
+    m.b = (sn * s).round() as i32;
+    m.c = (-sn * s).round() as i32;
+    m.d = (cs * s).round() as i32;
+    m.tx = (px * hr as f32).round() as i32;
+    m.ty = (py * hr as f32).round() as i32;
+    STransform { mat: m, ..STransform::identity() }
+}
+
+/// 重放节点的自绘指令（线条/矩形/圆形/多边形/旋转文本）。
+fn paint_custom_scene(
+    scene: &DrawScene,
+    node_pos: (i32, i32),
+    xform: &STransform,
+    hr: i32,
+    text_hr: i32,
+    env: &mut PaintEnv,
+    emit: &mut dyn FnMut(&ObjectCache),
+) {
+    if scene.ops.is_empty() {
+        return;
+    }
+    let clip_for = |units: i32| {
+        scene.clip_rect.map(|(x, y, w, h)| {
+            (
+                (node_pos.0 as f32 + x) * units as f32,
+                (node_pos.1 as f32 + y) * units as f32,
+                (node_pos.0 as f32 + x + w) * units as f32,
+                (node_pos.1 as f32 + y + h) * units as f32,
+            )
+        })
+    };
+    let mut cache = ObjectCache::new();
+    {
+        let mut ctx = BuildCtx {
+            dictionary: env.dictionary,
+            bitmaps: &mut *env.bitmaps,
+            jpeg_tables: env.jpeg_tables,
+            antialias: env.antialias,
+        };
+        let mut p = Painter { ctx: &mut ctx, cache: &mut cache, xform, antialias: env.antialias };
+        for op in scene.ops.iter() {
+            match op {
+                DrawOp::Line { x1, y1, x2, y2, width, color } => {
+                    p.line(*x1, *y1, *x2, *y2, (*width).max(0.2), *color);
+                }
+                DrawOp::Rect { x, y, w, h, fill, border } => {
+                    if let Some(c) = fill {
+                        p.polygon(
+                            &[(*x, *y), (*x + *w, *y), (*x + *w, *y + *h), (*x, *y + *h)],
+                            &Fill::Solid(*c),
+                        );
+                    }
+                    if let Some((c, bw)) = border {
+                        let bw = *bw;
+                        p.line(*x, *y, *x + *w, *y, bw, *c);
+                        p.line(*x + *w, *y, *x + *w, *y + *h, bw, *c);
+                        p.line(*x + *w, *y + *h, *x, *y + *h, bw, *c);
+                        p.line(*x, *y + *h, *x, *y, bw, *c);
+                    }
+                }
+                DrawOp::RoundRect { x, y, w, h, radius, fill, border } => {
+                    let fill = fill.map(Fill::Solid);
+                    p.round_box(*x, *y, *w, *h, *radius, fill.as_ref(), *border);
+                }
+                DrawOp::Circle { cx, cy, r, fill, border } => {
+                    let fill = fill.map(Fill::Solid);
+                    p.ellipse(*cx, *cy, *r, *r, fill.as_ref(), *border);
+                }
+                DrawOp::Polygon { points, color } => {
+                    p.polygon(points, &Fill::Solid(*color));
+                }
+                DrawOp::Bitmap { x, y, w, h, image } => {
+                    p.bitmap_rect(*x, *y, *w, *h, image.clone());
+                }
+                DrawOp::Text { .. } => {}
+            }
+        }
+    }
+    let _ = hr;
+    if !cache.edges.is_empty() {
+        emit(&cache);
+    }
+    for op in scene.ops.iter() {
+        if let DrawOp::Text {
+            pivot_x,
+            pivot_y,
+            offset_x,
+            offset_y,
+            text,
+            w,
+            h,
+            size,
+            color,
+            angle_deg,
+        } = op
+        {
+            if text.is_empty() || *w <= 0.0 || *h <= 0.0 {
+                continue;
+            }
+            let spec = TextSpec::new(text, *offset_x, *offset_y, *w, *h, *size, *color);
+            let px = node_pos.0 as f32 + *pivot_x;
+            let py = node_pos.1 as f32 + *pivot_y;
+            let xf = rotated_text_xform(text_hr, px, py, *angle_deg);
+            for mut c in build_text_caches(env, &xf, &spec) {
+                c.clip_rect = clip_for(text_hr);
+                emit(&c);
+            }
+        }
+    }
+}
+
 /// 递归绘制整棵节点树，对每个节点的绘制对象调用 `emit`。
 pub fn paint_tree(
     tree: &Tree,
@@ -2968,6 +3304,9 @@ fn paint_node(
             if let Some(cache) = caret_overlay {
                 emit(&cache);
             }
+        }
+        if let Some(scene) = &node.custom_draw {
+            paint_custom_scene(scene, (x, y), &xform, hr, text_hr, env, emit);
         }
     }
 
@@ -3587,5 +3926,74 @@ mod pixel_golden_tests {
         assert_eq!(px(&rgba, 20, 10, 0), [0, 0, 255, 255]);
         assert_eq!(px(&rgba, 20, 10, 1), [255, 0, 0, 255]);
         assert_eq!(px(&rgba, 20, 10, 2), [0, 0, 255, 255]);
+    }
+
+    #[test]
+    fn button_icon_and_selected_skin_render_pixels() {
+        let rgba = rgba_of(
+            "mx.controls.Button",
+            25,
+            23,
+            &[("icon", StyleValue::Str("zoom_in".into()))],
+        );
+        let mut colored = 0;
+        let mut warm = 0;
+        for y in 0..23 {
+            for x in 0..25 {
+                let p = px(&rgba, 25, x, y);
+                let r = p[0] as i32;
+                let g = p[1] as i32;
+                let b = p[2] as i32;
+                if (r - g).abs() > 30 || (b - r).abs() > 30 {
+                    colored += 1;
+                }
+                if r > g + 50 && r > b + 60 {
+                    warm += 1;
+                }
+            }
+        }
+        assert!(colored > 30, "zoom icon should draw blue/warm pixels");
+        assert!(warm > 4, "zoom icon should include the orange handle");
+
+        let selected = rgba_of(
+            "mx.controls.Button",
+            60,
+            23,
+            &[("skinSelected", StyleValue::Bool(true))],
+        );
+        let center = px(&selected, 60, 30, 11);
+        assert!(center[2] > center[0] + 40, "selected button should paint blue gradient");
+    }
+
+    #[test]
+    fn bitmap_draw_op_scales_and_blends_pixels() {
+        let img = Rc::new(rustflash_render::bitmap::BitmapData {
+            width: 2,
+            height: 2,
+            pixels: vec![0xFFFF_0000, 0xFF00_FF00, 0x8000_00FF, 0x00FF_FFFF],
+        });
+        let mut tree = Tree::new();
+        let id = tree.add_node("mx.controls.Image");
+        {
+            let n = tree.node_mut(id);
+            n.actual = crate::core::Size::new(20.0, 20.0);
+            n.visible = true;
+            n.custom_draw = Some(DrawScene::new(vec![DrawOp::Bitmap {
+                x: 0.0,
+                y: 0.0,
+                w: 20.0,
+                h: 20.0,
+                image: img,
+            }]));
+        }
+        let mut target = CpuTarget::new(20, 20);
+        target.background = 0xFFFF_FFFF;
+        let rgba = paint_cpu_rgba(&tree, id, &target);
+        assert_eq!(px(&rgba, 20, 5, 5), [255, 0, 0, 255]);
+        assert_eq!(px(&rgba, 20, 15, 5), [0, 255, 0, 255]);
+        let blend = px(&rgba, 20, 5, 15);
+        assert!(blend[2] >= 250 && (120..=136).contains(&blend[0]) && (120..=136).contains(&blend[1]),
+            "semi-transparent blue should blend with white: {blend:?}");
+        assert_eq!(px(&rgba, 20, 15, 15), [255, 255, 255, 255]);
     }
 }

@@ -694,7 +694,7 @@ pub struct Avm2 {
     swf_version: u8,
     /// Embedded outline fonts available to TextField layout, keyed by the
     /// normalized font name and by DefineEditText's font-class alias.
-    font_metrics: HashMap<String, Rc<crate::swf::FontDef>>,
+    font_metrics: HashMap<String, Arc<crate::swf::FontDef>>,
     /// Process-wide E4X settings exposed through XML.settings().
     xml_settings: avm2_e4x::XmlSettings,
     /// Current `default xml namespace` directive (empty means no default).

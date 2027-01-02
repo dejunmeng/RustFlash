@@ -229,3 +229,186 @@ pub fn decode_bitmap(def: &BitmapDef, jpeg_tables: &[u8]) -> Result<BitmapData, 
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// PNG / 通用图片解码（供 Flex Image / Base64Image 使用）
+// ---------------------------------------------------------------------------
+
+fn png_paeth(a: u8, b: u8, c: u8) -> u8 {
+    let p = a as i32 + b as i32 - c as i32;
+    let pa = (p - a as i32).abs();
+    let pb = (p - b as i32).abs();
+    let pc = (p - c as i32).abs();
+    if pa <= pb && pa <= pc {
+        a
+    } else if pb <= pc {
+        b
+    } else {
+        c
+    }
+}
+
+/// 解码 8-bit PNG（灰度 / RGB / 调色板 / 灰度+Alpha / RGBA，非隔行）。
+/// 输出 `BitmapData.pixels` 为 0xAARRGGBB。
+pub fn decode_png(bytes: &[u8]) -> Result<BitmapData, String> {
+    if bytes.len() < 8 || &bytes[0..8] != b"\x89PNG\r\n\x1a\n" {
+        return Err("png: bad signature".into());
+    }
+    let mut pos = 8usize;
+    let mut width = 0usize;
+    let mut height = 0usize;
+    let mut bit_depth = 8u8;
+    let mut color_type = 6u8;
+    let mut interlace = 0u8;
+    let mut palette: Vec<[u8; 3]> = Vec::new();
+    let mut trns: Vec<u8> = Vec::new();
+    let mut idat: Vec<u8> = Vec::new();
+    while pos + 8 <= bytes.len() {
+        let len = u32::from_be_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]]) as usize;
+        let kind = &bytes[pos + 4..pos + 8];
+        let data_start = pos + 8;
+        let data_end = data_start.saturating_add(len);
+        if data_end + 4 > bytes.len() {
+            break;
+        }
+        let data = &bytes[data_start..data_end];
+        match kind {
+            b"IHDR" => {
+                if data.len() < 13 {
+                    return Err("png: short IHDR".into());
+                }
+                width = u32::from_be_bytes([data[0], data[1], data[2], data[3]]) as usize;
+                height = u32::from_be_bytes([data[4], data[5], data[6], data[7]]) as usize;
+                bit_depth = data[8];
+                color_type = data[9];
+                interlace = data[12];
+            }
+            b"PLTE" => {
+                palette.clear();
+                for c in data.chunks_exact(3) {
+                    palette.push([c[0], c[1], c[2]]);
+                }
+            }
+            b"tRNS" => trns = data.to_vec(),
+            b"IDAT" => idat.extend_from_slice(data),
+            b"IEND" => break,
+            _ => {}
+        }
+        pos = data_end + 4;
+    }
+    if width == 0 || height == 0 {
+        return Err("png: missing dimensions".into());
+    }
+    if interlace != 0 {
+        return Err("png: interlaced images are not supported".into());
+    }
+    if bit_depth != 8 {
+        return Err(format!("png: unsupported bit depth {}", bit_depth));
+    }
+    let channels = match color_type {
+        0 => 1usize,
+        2 => 3,
+        3 => 1,
+        4 => 2,
+        6 => 4,
+        _ => return Err(format!("png: unsupported color type {}", color_type)),
+    };
+    if color_type == 3 && palette.is_empty() {
+        return Err("png: missing palette".into());
+    }
+    let raw = miniz_oxide::inflate::decompress_to_vec_zlib(&idat)
+        .map_err(|e| format!("png: zlib {:?}", e))?;
+    let stride = width * channels;
+    let expected = (stride + 1) * height;
+    if raw.len() < expected {
+        return Err("png: truncated image data".into());
+    }
+    let mut pixels_bytes = vec![0u8; stride * height];
+    let bpp = channels;
+    for y in 0..height {
+        let src = y * (stride + 1);
+        let filter = raw[src];
+        let row = src + 1;
+        let dst = y * stride;
+        for x in 0..stride {
+            let raw_v = raw[row + x];
+            let left = if x >= bpp { pixels_bytes[dst + x - bpp] } else { 0 };
+            let up = if y > 0 { pixels_bytes[dst - stride + x] } else { 0 };
+            let up_left = if x >= bpp && y > 0 { pixels_bytes[dst - stride + x - bpp] } else { 0 };
+            let val = match filter {
+                0 => raw_v,
+                1 => raw_v.wrapping_add(left),
+                2 => raw_v.wrapping_add(up),
+                3 => raw_v.wrapping_add(((left as u16 + up as u16) / 2) as u8),
+                4 => raw_v.wrapping_add(png_paeth(left, up, up_left)),
+                _ => return Err(format!("png: unsupported filter {}", filter)),
+            };
+            pixels_bytes[dst + x] = val;
+        }
+    }
+    let mut out = vec![0xFF00_0000u32; width * height];
+    for y in 0..height {
+        for x in 0..width {
+            let o = y * stride + x * channels;
+            let argb = match color_type {
+                0 => {
+                    let g = pixels_bytes[o];
+                    rgb(g, g, g)
+                }
+                2 => rgb(pixels_bytes[o], pixels_bytes[o + 1], pixels_bytes[o + 2]),
+                3 => {
+                    let idx = pixels_bytes[o] as usize;
+                    let p = palette.get(idx).copied().unwrap_or([0, 0, 0]);
+                    let a = trns.get(idx).copied().unwrap_or(255);
+                    ((a as u32) << 24) | ((p[0] as u32) << 16) | ((p[1] as u32) << 8) | p[2] as u32
+                }
+                4 => {
+                    let g = pixels_bytes[o] as u32;
+                    let a = pixels_bytes[o + 1];
+                    ((a as u32) << 24) | (g << 16) | (g << 8) | g
+                }
+                6 => ((pixels_bytes[o + 3] as u32) << 24)
+                    | ((pixels_bytes[o] as u32) << 16)
+                    | ((pixels_bytes[o + 1] as u32) << 8)
+                    | pixels_bytes[o + 2] as u32,
+                _ => 0,
+            };
+            out[y * width + x] = argb;
+        }
+    }
+    Ok(BitmapData { width, height, pixels: out })
+}
+
+/// 根据魔数解码 PNG / JPEG。
+pub fn decode_image(bytes: &[u8]) -> Result<BitmapData, String> {
+    if bytes.len() >= 8 && &bytes[0..8] == b"\x89PNG\r\n\x1a\n" {
+        decode_png(bytes)
+    } else if bytes.len() >= 2 && bytes[0] == 0xFF && bytes[1] == 0xD8 {
+        decode_jpeg(bytes)
+    } else {
+        Err("image: unsupported format".into())
+    }
+}
+
+#[cfg(test)]
+mod png_tests {
+    use super::*;
+
+    const PNG_2X2: &[u8] = &[
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 2, 0, 0, 0, 2,
+        8, 6, 0, 0, 0, 114, 182, 13, 36, 0, 0, 0, 23, 73, 68, 65, 84, 120, 156, 99, 248, 207,
+        192, 240, 31, 12, 25, 24, 254, 55, 252, 255, 255, 159, 1, 0, 70, 78, 8, 121, 155, 243,
+        223, 99, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+    ];
+
+    #[test]
+    fn decodes_png_rgba_pixels() {
+        let img = decode_png(PNG_2X2).expect("decode png");
+        assert_eq!((img.width, img.height), (2, 2));
+        assert_eq!(img.pixels.len(), 4);
+        assert_eq!(img.pixels[0], 0xFFFF_0000);
+        assert_eq!(img.pixels[1], 0xFF00_FF00);
+        assert_eq!(img.pixels[2], 0x8000_00FF);
+        assert_eq!(img.pixels[3], 0x00FF_FFFF);
+    }
+}

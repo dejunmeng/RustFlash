@@ -56,37 +56,126 @@ pub struct RadioButton {
     pub selected: bool,
     pub clicks: usize,
     pub font_size: Px,
+    /// Flex `groupName`（默认 `radioGroup`）。
+    pub group_name: String,
+    /// Flex `value`（用于 `RadioButtonGroup.selectedValue`）。
+    pub value: String,
+    pub changes: usize,
+    /// 上次与节点同步的选中态（用于检测外部直接改 `selected` 字段）。
+    pub(crate) synced_selected: bool,
+    pub(crate) synced: bool,
 }
 
 impl RadioButton {
     pub fn new(label: impl Into<String>) -> Self {
-        Self { label: label.into(), selected: false, clicks: 0, font_size: 12.0 }
+        Self {
+            label: label.into(),
+            selected: false,
+            clicks: 0,
+            font_size: 12.0,
+            group_name: super::radio_group::DEFAULT_GROUP_NAME.to_string(),
+            value: String::new(),
+            changes: 0,
+            synced_selected: false,
+            synced: false,
+        }
+    }
+    pub fn with_group(mut self, group: impl Into<String>) -> Self {
+        self.group_name = group.into();
+        self
+    }
+    pub fn with_value(mut self, value: impl Into<String>) -> Self {
+        self.value = value.into();
+        self
     }
 }
 
 impl Component for RadioButton {
     fn class_name(&self) -> &'static str { "mx.controls.RadioButton" }
     fn create_children(&mut self, id: NodeId, ctx: &mut BuildCtx) {
+        let group = self.group_name.clone();
+        let value = self.value.clone();
+        let selected = self.selected;
         let n = ctx.tree.node_mut(id);
         n.text = self.label.clone();
         n.button_mode = true;
         n.mouse_children = false;
-        n.selected = self.selected;
+        n.selected = selected;
+        n.style_overrides.insert(
+            crate::mx::controls::radio_group::GROUP_KEY.to_string(),
+            crate::core::StyleValue::Str(group),
+        );
+        n.style_overrides.insert(
+            crate::mx::controls::radio_group::VALUE_KEY.to_string(),
+            crate::core::StyleValue::Str(value),
+        );
+        crate::mx::controls::radio_group::set_checked(ctx.tree, id, selected);
+        self.synced_selected = selected;
+        self.synced = true;
     }
     fn commit_properties(&mut self, id: NodeId, ctx: &mut BuildCtx) {
-        let n = ctx.tree.node_mut(id);
-        n.text = self.label.clone();
-        n.selected = self.selected;
+        let group = self.group_name.clone();
+        let value = self.value.clone();
+        {
+            let n = ctx.tree.node_mut(id);
+            n.text = self.label.clone();
+            n.style_overrides.insert(
+                crate::mx::controls::radio_group::GROUP_KEY.to_string(),
+                crate::core::StyleValue::Str(group.clone()),
+            );
+            n.style_overrides.insert(
+                crate::mx::controls::radio_group::VALUE_KEY.to_string(),
+                crate::core::StyleValue::Str(value),
+            );
+        }
+        let tree_checked = crate::mx::controls::radio_group::checked_of(ctx.tree, id)
+            .unwrap_or_else(|| ctx.tree.node(id).selected);
+        if self.selected != self.synced_selected {
+            // 外部程序化修改了 `selected`：写入节点，并根据需要取消同组其它成员。
+            if self.selected {
+                crate::mx::controls::radio_group::select_in_group(
+                    ctx.tree, id, &group,
+                );
+            } else {
+                crate::mx::controls::radio_group::set_checked(ctx.tree, id, false);
+            }
+            self.synced_selected = self.selected;
+        } else if tree_checked != self.selected {
+            // 树状态被同组其它成员的选中改变：同步回组件字段。
+            self.selected = tree_checked;
+            self.synced_selected = tree_checked;
+        }
+        // 组被禁用时跟随禁用样式。
+        let disabled = matches!(
+            ctx.tree.node(id).style_overrides.get("radio_group_enabled"),
+            Some(crate::core::StyleValue::Bool(false))
+        );
+        if disabled {
+            self.selected = false;
+        }
     }
     fn measure(&mut self, _id: NodeId, _ctx: &mut LayoutCtx) -> Size {
         let m = SimpleFontMetrics.measure(&self.label, self.font_size);
         Size::new(18.0 + 4.0 + m.w, m.h.max(18.0))
     }
+    fn update_display_list(&mut self, id: NodeId, ctx: &mut LayoutCtx, _w: Px, _h: Px) {
+        let checked = crate::mx::controls::radio_group::checked_of(ctx.tree, id)
+            .unwrap_or(self.selected);
+        ctx.tree.node_mut(id).selected = checked;
+    }
     fn on_event(&mut self, id: NodeId, ctx: &mut BuildCtx, ev: &Event) {
         if ev.kind == EventKind::Click {
             self.clicks += 1;
-            self.selected = true;
-            ctx.tree.node_mut(id).selected = true;
+            let group = self.group_name.clone();
+            if group.is_empty() {
+                self.selected = true;
+                crate::mx::controls::radio_group::set_checked(ctx.tree, id, true);
+            } else {
+                crate::mx::controls::radio_group::select_in_group(ctx.tree, id, &group);
+                self.selected = true;
+            }
+            self.synced_selected = true;
+            self.changes += 1;
             ctx.tree.node_mut(id).dirty.insert(crate::core::DirtyFlags::ALL);
         }
     }

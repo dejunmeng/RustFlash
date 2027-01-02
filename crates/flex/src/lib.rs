@@ -31,6 +31,9 @@ pub mod markup;
 
 pub mod mx;
 
+/// Spark（Flex 4）组件库。
+pub mod spark;
+
 pub mod flexlib;
 
 /// Legacy `myas3` 工具库移植（linqas 查询、数据绑定、控件扩展、RPC）。

@@ -23,79 +23,53 @@ use crate::builtin::builtin_styled;
 use crate::swf::{parse_swf, Character, EditTextDef, FontDef};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 pub struct ResolvedFont {
-    pub font: Rc<FontDef>,
+    pub font: Arc<FontDef>,
     pub height: i32,
     /// Other registered external fonts tried glyph-by-glyph when the primary
     /// font has no shape for a character (e.g. 华文仿宋 as the default CJK font
     /// for EditText fields whose device font only provides Latin outlines).
-    pub fallbacks: Vec<Rc<FontDef>>,
+    pub fallbacks: Vec<Arc<FontDef>>,
 }
 
-// 字体注册表是进程级全局状态，内部用 `Rc`（非 Send），故保持
-// `static mut`，但所有访问都必须持有 REGISTRY_LOCK：并行测试里
-// clear/register 与渲染读并发访问时，裸 `static mut` 会损坏 Rc
-// 引用计数（曾触发 UB abort）。
-static mut EXTERNAL_FONTS: Option<HashMap<String, Vec<Rc<FontDef>>>> = None;
-static mut EXTERNAL_ORDER: Option<Vec<Rc<FontDef>>> = None;
-static mut REQUESTED_FONTS: Option<Vec<String>> = None;
-static REGISTRY_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// 进程级字体注册表。使用 `Mutex` + `OnceLock` 保护，字体对象用 `Arc`
+/// 共享，允许并行渲染线程安全地克隆/读取（此前的 `static mut` + `Rc`
+/// 会在并行测试中因跨线程共享非原子引用计数触发 `hint::assert_unchecked` UB）。
+#[derive(Default)]
+struct FontRegistry {
+    external: HashMap<String, Vec<Arc<FontDef>>>,
+    order: Vec<Arc<FontDef>>,
+    requested: Vec<String>,
+}
+
+static REGISTRY: OnceLock<Mutex<FontRegistry>> = OnceLock::new();
 
 /// 仅测试用：注册表逻辑上是独占状态（各测试假设自己的注册唯一），
 /// 并行运行时需串行化，避免 clear/register 互相干扰。
 #[cfg(test)]
 static FONT_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-fn registry_lock() -> std::sync::MutexGuard<'static, ()> {
-    REGISTRY_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+fn registry_lock() -> MutexGuard<'static, FontRegistry> {
+    REGISTRY
+        .get_or_init(|| Mutex::new(FontRegistry::default()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
 }
 
-#[allow(static_mut_refs)]
-fn external_slot() -> &'static mut HashMap<String, Vec<Rc<FontDef>>> {
-    unsafe {
-        let slot = &mut *std::ptr::addr_of_mut!(EXTERNAL_FONTS);
-        if slot.is_none() {
-            *slot = Some(HashMap::new());
-        }
-        slot.as_mut().unwrap()
-    }
-}
-
-#[allow(static_mut_refs)]
-fn external_order_slot() -> &'static mut Vec<Rc<FontDef>> {
-    unsafe {
-        let slot = &mut *std::ptr::addr_of_mut!(EXTERNAL_ORDER);
-        if slot.is_none() {
-            *slot = Some(Vec::new());
-        }
-        slot.as_mut().unwrap()
-    }
-}
-
-fn external_fallback_fonts(exclude: &Rc<FontDef>) -> Vec<Rc<FontDef>> {
-    let _g = registry_lock();
-    external_order_slot()
+fn external_fallback_fonts(exclude: &Arc<FontDef>) -> Vec<Arc<FontDef>> {
+    let reg = registry_lock();
+    reg.order
         .iter()
-        .filter(|f| !Rc::ptr_eq(f, exclude))
+        .filter(|f| !Arc::ptr_eq(f, exclude))
         .cloned()
         .collect()
 }
 
-fn resolved(font: Rc<FontDef>, height: i32) -> ResolvedFont {
+fn resolved(font: Arc<FontDef>, height: i32) -> ResolvedFont {
     let fallbacks = external_fallback_fonts(&font);
     ResolvedFont { font, height, fallbacks }
-}
-
-#[allow(static_mut_refs)]
-fn requests_slot() -> &'static mut Vec<String> {
-    unsafe {
-        let slot = &mut *std::ptr::addr_of_mut!(REQUESTED_FONTS);
-        if slot.is_none() {
-            *slot = Some(Vec::new());
-        }
-        slot.as_mut().unwrap()
-    }
 }
 
 fn clean_name(name: &str) -> String {
@@ -176,7 +150,7 @@ impl DefaultFamily {
     }
 }
 
-fn pick_font(candidates: &[Rc<FontDef>], bold: bool, italic: bool) -> Option<Rc<FontDef>> {
+fn pick_font(candidates: &[Arc<FontDef>], bold: bool, italic: bool) -> Option<Arc<FontDef>> {
     if candidates.is_empty() {
         return None;
     }
@@ -196,13 +170,13 @@ fn pick_font(candidates: &[Rc<FontDef>], bold: bool, italic: bool) -> Option<Rc<
     candidates.first().cloned()
 }
 
-fn lookup_external(name: &str, bold: bool, italic: bool) -> Option<Rc<FontDef>> {
+fn lookup_external(name: &str, bold: bool, italic: bool) -> Option<Arc<FontDef>> {
     let key = normalize_font_name(name);
     if key.is_empty() {
         return None;
     }
-    let _g = registry_lock();
-    let list = external_slot().get(&key)?;
+    let reg = registry_lock();
+    let list = reg.external.get(&key)?;
     pick_font(list, bold, italic)
 }
 
@@ -212,21 +186,24 @@ fn record_request(name: &str) {
         return;
     }
     let key = normalize_font_name(&display);
-    let _g = registry_lock();
-    let list = requests_slot();
-    if !list.iter().any(|s| normalize_font_name(s) == key) {
-        list.push(display);
+    let mut reg = registry_lock();
+    if !reg
+        .requested
+        .iter()
+        .any(|s| normalize_font_name(s) == key)
+    {
+        reg.requested.push(display);
     }
 }
 
 pub fn requested_fonts() -> Vec<String> {
-    let _g = registry_lock();
-    requests_slot().clone()
+    let reg = registry_lock();
+    reg.requested.clone()
 }
 
 pub fn reset_requests() {
-    let _g = registry_lock();
-    requests_slot().clear();
+    let mut reg = registry_lock();
+    reg.requested.clear();
 }
 
 /// Register fonts from an SWF font resource. `resource_name` is normally the
@@ -235,7 +212,7 @@ pub fn reset_requests() {
 /// outline fonts found.
 pub fn register_font_swf(resource_name: &str, data: &[u8]) -> Result<usize, String> {
     let swf = parse_swf(data).map_err(|e| format!("解析字体 SWF 失败: {e}"))?;
-    let mut fonts: Vec<(u16, Rc<FontDef>)> = Vec::new();
+    let mut fonts: Vec<(u16, Arc<FontDef>)> = Vec::new();
     for (id, ch) in swf.dictionary.iter() {
         if let Character::Font(f) = &**ch {
             if f.glyphs.is_empty() {
@@ -250,7 +227,7 @@ pub fn register_font_swf(resource_name: &str, data: &[u8]) -> Result<usize, Stri
     fonts.sort_by_key(|(id, _)| *id);
 
     let stem = resource_stem(resource_name);
-    let mut aliases: HashMap<String, Vec<Rc<FontDef>>> = HashMap::new();
+    let mut aliases: HashMap<String, Vec<Arc<FontDef>>> = HashMap::new();
     for (_, font) in &fonts {
         let mut keys: Vec<String> = Vec::new();
         if !stem.is_empty() {
@@ -266,42 +243,35 @@ pub fn register_font_swf(resource_name: &str, data: &[u8]) -> Result<usize, Stri
                 continue;
             }
             let list = aliases.entry(key).or_default();
-            if !list.iter().any(|existing| Rc::ptr_eq(existing, font)) {
+            if !list.iter().any(|existing| Arc::ptr_eq(existing, font)) {
                 list.push(font.clone());
             }
         }
     }
-    let _g = registry_lock();
-    {
-        let map = external_slot();
-        for (key, list) in aliases {
-            map.insert(key, list);
-        }
+    let mut reg = registry_lock();
+    for (key, list) in aliases {
+        reg.external.insert(key, list);
     }
-    {
-        let order = external_order_slot();
-        for (_, font) in &fonts {
-            if !order.iter().any(|existing| Rc::ptr_eq(existing, font)) {
-                order.push(font.clone());
-            }
+    for (_, font) in &fonts {
+        if !reg.order.iter().any(|existing| Arc::ptr_eq(existing, font)) {
+            reg.order.push(font.clone());
         }
     }
     Ok(fonts.len())
 }
 
 pub fn clear_fonts() {
-    let _g = registry_lock();
-    external_slot().clear();
-    external_order_slot().clear();
+    let mut reg = registry_lock();
+    reg.external.clear();
+    reg.order.clear();
 }
 
 pub fn registered_font_count() -> usize {
-    let _g = registry_lock();
-    let map = external_slot();
+    let reg = registry_lock();
     let mut seen: Vec<usize> = Vec::new();
-    for list in map.values() {
+    for list in reg.external.values() {
         for f in list {
-            let p = Rc::as_ptr(f) as usize;
+            let p = Arc::as_ptr(f) as usize;
             if !seen.contains(&p) {
                 seen.push(p);
             }
@@ -315,12 +285,12 @@ fn find_embedded_by_name(
     name: &str,
     bold: bool,
     italic: bool,
-) -> Option<Rc<FontDef>> {
+) -> Option<Arc<FontDef>> {
     let key = normalize_font_name(name);
     if key.is_empty() {
         return None;
     }
-    let mut matches: Vec<(u16, Rc<FontDef>)> = Vec::new();
+    let mut matches: Vec<(u16, Arc<FontDef>)> = Vec::new();
     for (id, ch) in dictionary.iter() {
         if let Character::Font(f) = &**ch {
             if !f.glyphs.is_empty() && normalize_font_name(&f.name) == key {
@@ -329,7 +299,7 @@ fn find_embedded_by_name(
         }
     }
     matches.sort_by_key(|(id, _)| *id);
-    let list: Vec<Rc<FontDef>> = matches.into_iter().map(|(_, f)| f).collect();
+    let list: Vec<Arc<FontDef>> = matches.into_iter().map(|(_, f)| f).collect();
     pick_font(&list, bold, italic)
 }
 
@@ -337,7 +307,7 @@ fn find_embedded_by_name(
 pub fn resolve_edit_font(def: &EditTextDef, dictionary: &HashMap<u16, Rc<Character>>) -> ResolvedFont {
     let height = if def.font_height > 0 { def.font_height as i32 } else { 360 };
 
-    let referenced: Option<Rc<FontDef>> = def.font_id.and_then(|fid| {
+    let referenced: Option<Arc<FontDef>> = def.font_id.and_then(|fid| {
         if fid == 0 {
             return None;
         }

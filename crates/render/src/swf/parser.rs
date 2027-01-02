@@ -1,6 +1,7 @@
 use crate::geom::{ColorTransform, Matrix, SRect};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 // ---------------------------------------------------------------------------
 // Bit-level reader (little-endian fields, MSB-first bit fields)
@@ -609,7 +610,7 @@ pub enum Character {
     Shape(Rc<ShapeDef>),
     Morph(Rc<MorphDef>),
     Text(Rc<TextDef>),
-    Font(Rc<FontDef>),
+    Font(Arc<FontDef>),
     Bitmap(Rc<BitmapDef>),
     Sprite(Rc<SpriteDef>),
     Button(Rc<ButtonDef>),
@@ -2005,7 +2006,7 @@ fn parse_tags(r: &mut Reader, dict: &mut HashMap<u16, Rc<Character>>, out: &mut 
             10 => {
                 let id = tr.read_u16();
                 let def = parse_define_font(&mut tr, id);
-                dict.insert(id, Rc::new(Character::Font(Rc::new(def))));
+                dict.insert(id, Rc::new(Character::Font(Arc::new(def))));
             }
             11 | 33 => {
                 let id = tr.read_u16();
@@ -2026,7 +2027,7 @@ fn parse_tags(r: &mut Reader, dict: &mut HashMap<u16, Rc<Character>>, out: &mut 
                         nf.codes = codes;
                         nf.bold = flags & 0x02 != 0;
                         nf.italic = flags & 0x04 != 0;
-                        dict.insert(font_id, Rc::new(Character::Font(Rc::new(nf))));
+                        dict.insert(font_id, Rc::new(Character::Font(Arc::new(nf))));
                     }
                 }
             }
@@ -2286,7 +2287,7 @@ fn parse_tags(r: &mut Reader, dict: &mut HashMap<u16, Rc<Character>>, out: &mut 
             48 | 75 => {
                 let id = tr.read_u16();
                 let def = parse_define_font2(&mut tr, id, if code == 75 { 20480 } else { 1024 });
-                dict.insert(id, Rc::new(Character::Font(Rc::new(def))));
+                dict.insert(id, Rc::new(Character::Font(Arc::new(def))));
             }
             59 => {
                 let id = tr.read_u16();

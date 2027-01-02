@@ -1,6 +1,9 @@
-//! flexlib.controls.Base64Image：解码 data:image base64 URI，保存字节与宽高。
+//! flexlib.controls.Base64Image：解码 data:image base64 URI，保存字节、宽高并绘制位图。
 
-use crate::core::{BuildCtx, Component, LayoutCtx, NodeId, Px, Size};
+use std::rc::Rc;
+
+use crate::core::{BuildCtx, Component, DrawOp, DrawScene, LayoutCtx, NodeId, Px, Size};
+use rustflash_render::bitmap::{decode_image, BitmapData};
 
 /// 最小 base64 解码器（支持标准字母表与 = 填充，忽略空白）。
 pub fn decode_base64(input: &str) -> Option<Vec<u8>> {
@@ -64,6 +67,7 @@ pub struct Base64Image {
     pub img_height: Px,
     pub explicit_width: Option<Px>,
     pub explicit_height: Option<Px>,
+    decoded: Option<Rc<BitmapData>>,
 }
 
 impl Base64Image {
@@ -76,6 +80,7 @@ impl Base64Image {
             img_height: 0.0,
             explicit_width: None,
             explicit_height: None,
+            decoded: None,
         }
     }
     pub fn from_data_uri(uri: impl Into<String>) -> Self {
@@ -86,6 +91,7 @@ impl Base64Image {
     /// 解析并保存字节与宽高（PNG 取 IHDR，否则宽高为 0 等显式尺寸）。
     pub fn set_source(&mut self, uri: String) {
         self.uri = uri.clone();
+        self.decoded = None;
         self.bytes.clear();
         self.mime.clear();
         self.img_width = 0.0;
@@ -142,8 +148,20 @@ impl Component for Base64Image {
         self.size()
     }
     fn update_display_list(&mut self, id: NodeId, ctx: &mut LayoutCtx, w: f32, h: f32) {
+        if self.decoded.is_none() && !self.bytes.is_empty() {
+            self.decoded = decode_image(&self.bytes).ok().map(Rc::new);
+        }
         let n = ctx.tree.node_mut(id);
         n.actual = Size::new(w, h);
+        n.custom_draw = self.decoded.as_ref().map(|img| {
+            DrawScene::new(vec![DrawOp::Bitmap {
+                x: 0.0,
+                y: 0.0,
+                w,
+                h,
+                image: img.clone(),
+            }])
+        });
     }
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         Some(self)

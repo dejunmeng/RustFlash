@@ -161,8 +161,17 @@ impl RColorState {
                 if let Some(b) = &self.bm {
                     let mut pt = crate::geom::SPoint::new(x.wrapping_shl(16), y.wrapping_shl(16));
                     pt = b.inv_mat.transform_point(pt);
-                    let (q1, q2) = b.get_pixel(pt.x >> 16, pt.y >> 16);
-                    return (q1, q2, self.sa);
+                    let (q1, q2, a) = b.get_pixel_alpha(pt.x >> 16, pt.y >> 16);
+                    let sa = (((255u32 - a as u32) * self.sa as u32 + 127) / 255) as u8;
+                    if a < 255 {
+                        // 与 ColorDef::solid 一致：低 alpha 颜色以预乘形式存入光栅栈。
+                        let f = a as u32 + 1;
+                        let pr = ((((q1 >> 16) & 0xFF) * f) >> 8) & 0xFF;
+                        let pb = ((q1 & 0xFF) * f >> 8) & 0xFF;
+                        let pg = ((q2 & 0xFF) * f >> 8) & 0xFF;
+                        return (((pr << 16) | pb), pg, sa);
+                    }
+                    return (q1, q2, sa);
                 }
                 (0, 0, 255)
             }

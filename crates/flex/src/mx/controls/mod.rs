@@ -1,19 +1,41 @@
 //! mx.controls：基础文本、按钮与图像控件。
 
 pub mod button;
+pub mod button_bar;
 pub mod chart;
+pub mod date_controls;
 pub mod image;
 pub mod label;
 pub mod list;
+pub mod media;
+pub mod menu;
+pub mod progress_bar;
+pub mod radio_group;
+pub mod rich_text_editor;
+pub mod rule;
 pub mod selection;
+pub mod slider;
 pub mod spacer;
 pub mod text_input;
+pub mod tile_list;
+pub mod tree;
 
 pub use button::Button;
-pub use chart::{Chart, Legend};
+pub use button_bar::{ButtonBar, LinkButton};
+pub use chart::{Chart, ChartSeriesSpec, Legend};
+pub use date_controls::{CalendarDate, DateChooser, DateField};
 pub use image::Image;
 pub use label::Label;
 pub use list::{DataGrid, List};
+pub use media::{LoadState, SWFLoader, VideoDisplay, VideoState};
+pub use menu::{Menu, MenuBar, MenuItem, PopUpButton, PopUpMenuButton};
+pub use progress_bar::{ProgressBar, ProgressBarMode, ProgressLabelPlacement};
+pub use radio_group::RadioButtonGroup;
+pub use rich_text_editor::{RichAlign, RichTextEditor, ToolBar};
+pub use rule::HRule;
 pub use selection::{CheckBox, ColorPicker, ComboBox, NumericStepper, RadioButton, Text, ToggleButtonBar, VRule};
+pub use slider::{HSlider, Slider, VSlider, THUMB_SIZE};
 pub use spacer::Spacer;
 pub use text_input::TextInput;
+pub use tile_list::{TileDirection, TileList};
+pub use tree::{Tree, TreeItem, TreeRow};

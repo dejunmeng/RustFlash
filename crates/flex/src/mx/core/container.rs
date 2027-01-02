@@ -1,8 +1,9 @@
 //! mx.core.Container：子节点管理 + 盒式布局（vertical/horizontal）。
 
 use super::uicomponent::{style_f32, UIComponent};
+use crate::mx::states::{State, StateHost, Transition};
 use crate::core::{
-    BoxDirection, Component, EdgeMetrics, HAlign, LayoutCtx, NodeId, Size, Tree, VAlign,
+    BoxDirection, BuildCtx, Component, EdgeMetrics, HAlign, LayoutCtx, NodeId, Size, Tree, VAlign,
 };
 
 pub struct Container {
@@ -12,6 +13,8 @@ pub struct Container {
     pub h_align: HAlign,
     pub v_align: VAlign,
     pub class_name: &'static str,
+    /// 状态集与当前状态（`mx.states.*`）。
+    pub states: StateHost,
 }
 
 impl Container {
@@ -23,7 +26,23 @@ impl Container {
             h_align: HAlign::Left,
             v_align: VAlign::Top,
             class_name,
+            states: StateHost::new(),
         }
+    }
+    pub fn with_state(mut self, s: State) -> Self {
+        self.states = self.states.with_state(s);
+        self
+    }
+    pub fn with_transition(mut self, t: Transition) -> Self {
+        self.states = self.states.with_transition(t);
+        self
+    }
+    /// 请求切换当前状态（下一次 `commitProperties` 生效）。
+    pub fn set_state(&mut self, name: &str) -> bool {
+        self.states.set_state(name)
+    }
+    pub fn current_state(&self) -> &str {
+        self.states.current()
     }
 }
 
@@ -194,6 +213,9 @@ pub fn box_layout(
 impl Component for Container {
     fn class_name(&self) -> &'static str {
         self.class_name
+    }
+    fn post_validate(&mut self, id: NodeId, ctx: &mut BuildCtx) {
+        self.states.commit(ctx.tree, id, ctx.events);
     }
     fn measure(&mut self, id: NodeId, ctx: &mut LayoutCtx) -> Size {
         let (hg, vg) = gaps(ctx.tree, id, ctx.styles);

@@ -2,6 +2,7 @@
 
 pub mod color;
 pub mod component;
+pub mod draw;
 pub mod events;
 pub mod invalidate;
 pub mod measure;
@@ -12,6 +13,7 @@ pub mod types;
 
 pub use color::Color;
 pub use component::{BuildCtx, ClassRegistry, Component, LayoutCtx, UiRoot};
+pub use draw::{DrawOp, DrawScene};
 pub use events::{Event, EventKind, EventQueue};
 pub use invalidate::DirtyFlags;
 pub use measure::{SimpleFontMetrics, TextMeasurer};

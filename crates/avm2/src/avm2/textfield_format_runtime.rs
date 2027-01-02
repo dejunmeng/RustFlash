@@ -610,7 +610,7 @@ impl Avm2 {
         self.heap.set_prop(owner, Rc::from(property), array);
     }
 
-    fn font_from_entry(&self, entry: &str) -> Option<(u16, String, Rc<crate::swf::FontDef>)> {
+    fn font_from_entry(&self, entry: &str) -> Option<(u16, String, Arc<crate::swf::FontDef>)> {
         let (id, key) = Self::font_entry_parts(entry);
         self.font_metrics
             .iter()
@@ -1770,13 +1770,13 @@ impl Avm2 {
         text: &crate::swf::TextDef,
         dictionary: &HashMap<u16, Rc<crate::swf::Character>>,
     ) -> Option<String> {
-        let mut font: Option<Rc<crate::swf::FontDef>> = None;
+        let mut font: Option<Arc<crate::swf::FontDef>> = None;
         let mut output = String::new();
         for record in &text.records {
             if let Some(font_id) = record.font_id {
                 if font_id != 0 {
                     font = match dictionary.get(&font_id).map(|character| &**character) {
-                        Some(crate::swf::Character::Font(font)) => Some(Rc::clone(font)),
+                        Some(crate::swf::Character::Font(font)) => Some(Arc::clone(font)),
                         _ => None,
                     };
                 }

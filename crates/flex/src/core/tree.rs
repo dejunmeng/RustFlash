@@ -6,6 +6,10 @@ use super::types::{resolve_dim, Px, Rect, Size};
 #[derive(Default, Debug)]
 pub struct Tree {
     nodes: Vec<Node>,
+    /// NodeIds touched through `node_mut` / `add_node` since the last
+    /// `UiRoot::validate`. Validation consumes only this queue instead of
+    /// scanning every live node in the arena.
+    dirty_queue: Vec<NodeId>,
 }
 
 impl Tree {
@@ -15,16 +19,50 @@ impl Tree {
 
     pub fn add_node(&mut self, class_name: &'static str) -> NodeId {
         let id = self.nodes.len();
-        self.nodes.push(Node::new(class_name));
+        let mut node = Node::new(class_name);
+        node.dirty_queued = true;
+        self.nodes.push(node);
+        self.dirty_queue.push(id);
         id
     }
 
     pub fn node(&self, id: NodeId) -> &Node {
         &self.nodes[id]
     }
+
+    /// Tracked mutable access: ensures the node is considered by the next
+    /// `UiRoot::validate`. Dirty flag mutations done through `node_mut`
+    /// (including `node_mut(id).dirty.insert(...)`) are therefore queued
+    /// automatically.
     pub fn node_mut(&mut self, id: NodeId) -> &mut Node {
+        if id < self.nodes.len() && !self.nodes[id].dirty_queued {
+            self.nodes[id].dirty_queued = true;
+            self.dirty_queue.push(id);
+        }
         &mut self.nodes[id]
     }
+
+    /// Untracked mutable access for validation internals that only clear or
+    /// shift dirty flags and must not re-enqueue the node being processed.
+    pub(crate) fn node_mut_no_queue(&mut self, id: NodeId) -> &mut Node {
+        &mut self.nodes[id]
+    }
+
+    /// Move queued candidate NodeIds into `out` and clear their queued state.
+    /// Dead tombstones are skipped. The caller may sort/dedup as needed.
+    pub(crate) fn drain_dirty_queue(&mut self, out: &mut Vec<NodeId>) {
+        out.clear();
+        for id in self.dirty_queue.drain(..) {
+            let Some(node) = self.nodes.get_mut(id) else {
+                continue;
+            };
+            node.dirty_queued = false;
+            if node.alive {
+                out.push(id);
+            }
+        }
+    }
+
     /// 返回仍然活跃的节点数。arena 长度不等于活跃节点数，因为删除的节点会
     /// 留下 tombstone，从而保证其他节点的 NodeId 稳定。
     pub fn len(&self) -> usize {
@@ -40,8 +78,24 @@ impl Tree {
             .filter_map(|(id, n)| if n.alive { Some(id) } else { None })
             .collect()
     }
+
+    /// Allocation-free check used by the unchanged-view fast path.
+    pub fn any_dirty(&self) -> bool {
+        self.nodes
+            .iter()
+            .any(|n| n.alive && !n.dirty.is_empty())
+    }
     pub fn is_alive(&self, id: NodeId) -> bool {
         self.nodes.get(id).is_some_and(|n| n.alive)
+    }
+
+    /// Find the first live typed node with the exact stable key.
+    pub fn find_by_key(&self, key: &str) -> Option<NodeId> {
+        self.nodes
+            .iter()
+            .enumerate()
+            .find(|(_, n)| n.alive && n.key.as_deref() == Some(key))
+            .map(|(id, _)| id)
     }
 
     pub fn add_child(&mut self, parent: NodeId, child: NodeId) {

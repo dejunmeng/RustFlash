@@ -8,44 +8,37 @@
 
 use crate::swf::{parse_swf, Character, FontDef};
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::{Arc, OnceLock};
 
 static FONT_SWF_Z: &[u8] = include_bytes!("../../../assets/unixfonts.z");
 
-// 懒初始化只在持锁时进行一次，之后不再改动；读路径返回 &'static
-// 安全（初始化通过互斥完成 happens-before）。裸 `static mut` 并发
-// 首次访问会损坏 Rc 引用计数。
-static mut BUILTIN_FONTS: Option<HashMap<u16, Rc<FontDef>>> = None;
-static BUILTIN_INIT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+// 懒初始化只执行一次（`OnceLock` 保证同步）；字体以 `Arc` 共享，允许
+// 跨线程并行渲染安全克隆/读取（此前 `static mut` + `Rc` 会在并行测试中
+// 损坏非原子引用计数并触发 UB）。
+static BUILTIN_FONTS: OnceLock<HashMap<u16, Arc<FontDef>>> = OnceLock::new();
 
-#[allow(static_mut_refs)]
-fn fonts() -> &'static HashMap<u16, Rc<FontDef>> {
-    {
-        let _g = BUILTIN_INIT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let slot = unsafe { &mut *std::ptr::addr_of_mut!(BUILTIN_FONTS) };
-        if slot.is_none() {
-            let mut map = HashMap::new();
-            if let Ok(raw) = miniz_oxide::inflate::decompress_to_vec_zlib(FONT_SWF_Z) {
-                if let Ok(swf) = parse_swf(&raw) {
-                    for (id, ch) in swf.dictionary.iter() {
-                        if let Character::Font(f) = &**ch {
-                            map.insert(*id, f.clone());
-                        }
+fn fonts() -> &'static HashMap<u16, Arc<FontDef>> {
+    BUILTIN_FONTS.get_or_init(|| {
+        let mut map = HashMap::new();
+        if let Ok(raw) = miniz_oxide::inflate::decompress_to_vec_zlib(FONT_SWF_Z) {
+            if let Ok(swf) = parse_swf(&raw) {
+                for (id, ch) in swf.dictionary.iter() {
+                    if let Character::Font(f) = &**ch {
+                        map.insert(*id, f.clone());
                     }
                 }
             }
-            *slot = Some(map);
         }
-    }
-    unsafe { (*std::ptr::addr_of!(BUILTIN_FONTS)).as_ref().unwrap() }
+        map
+    })
 }
 
-pub fn builtin_font(id: u16) -> Option<Rc<FontDef>> {
+pub fn builtin_font(id: u16) -> Option<Arc<FontDef>> {
     fonts().get(&id).cloned()
 }
 
-fn fallback_font() -> Rc<FontDef> {
-    Rc::new(FontDef {
+fn fallback_font() -> Arc<FontDef> {
+    Arc::new(FontDef {
         id: 1,
         name: "Times New Roman".into(),
         glyphs: Vec::new(),
@@ -63,7 +56,7 @@ fn fallback_font() -> Rc<FontDef> {
 /// Pick one of the twelve built-in outline fonts by family base id (1 = serif,
 /// 9 = sans, 17 = typewriter) and style. Falls back to the regular face and
 /// finally to Times Roman if an asset is missing.
-pub fn builtin_styled(base_id: u16, bold: bool, italic: bool) -> Rc<FontDef> {
+pub fn builtin_styled(base_id: u16, bold: bool, italic: bool) -> Arc<FontDef> {
     let mut id = base_id;
     if bold {
         id = id.saturating_add(2);
