@@ -231,9 +231,6 @@ After changing Rust sources, rebuild and replace the matching `web/*.wasm` files
 - External fonts must be SWF resources with usable vector outlines; browser autoplay policies can affect audio.
 - Use the bundled examples, unit tests, and actual runtime behavior as compatibility references.
 
-## GitHub Pages
-
-To deploy the static demos, open **Settings → Pages → Build and deployment → Deploy from a branch** and select the `/web` folder. After deployment, `index.html`, `FlexDemo.html`, `FlexDemos.html`, `flex_designer.html`, `scratch.html`, and `editor.html` are available as static pages.
 
 ## Acknowledgments and third-party notices
 

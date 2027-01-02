@@ -231,9 +231,6 @@ Copy-Item target\wasm32-unknown-unknown\release\rustflash_flex_demos.wasm web\fl
 - 外部字体需要是包含可用矢量轮廓的 SWF 资源；浏览器自动播放策略也会影响声音播放。
 - 建议以仓库内示例、单元测试和实际运行结果作为兼容性参考。
 
-## GitHub Pages
-
-如果要部署静态演示，可以在 GitHub 仓库中打开 **Settings → Pages → Build and deployment → Deploy from a branch**，选择 `/web` 目录。部署完成后，`index.html`、`FlexDemo.html`、`FlexDemos.html`、`flex_designer.html`、`scratch.html` 和 `editor.html` 都可以作为静态页面访问。
 
 ## 致谢与第三方通知
 
